@@ -147,9 +147,26 @@ func TestInspect_RecordsHandlingsOfFields(t *testing.T) {
 			want: []string{"MUTATION Repo.Find().items"},
 		},
 		{
-			name: "builtins and calls through variables are not results",
-			body: `func F(load func() *Cart) { a := load(); clear(a.items); b := new(Cart); clear(b.items); c := min(1, 2); _ = c }`,
-			want: []string{"MUTATION Cart.items"},
+			name: "a call through a variable gives what its function type returns; a builtin gives nothing",
+			body: `func F(load func() *Cart, opaque func()) {
+				a := load(); clear(a.items)
+				b := new(Cart); clear(b.items)
+				c := min(1, 2); _ = c
+				d := opaque; _ = d
+				make := func() *Cart { return nil }; e := make(); clear(e.items)
+			}`,
+			want: []string{"MUTATION Cart.items", "MUTATION Cart.items", "MUTATION Cart.items"},
+		},
+		{
+			name: "a type assertion and a channel receive give the type they name",
+			body: `func F(v any, queue chan *Cart, done <-chan struct{}) {
+				a := v.(*Cart); clear(a.items)
+				b, ok := v.(Cart); _ = ok; clear(b.items)
+				c := <-queue; clear(c.items)
+				for d := range queue { clear(d.items) }
+				<-done
+			}`,
+			want: []string{"MUTATION Cart.items", "MUTATION Cart.items", "MUTATION Cart.items", "MUTATION Cart.items"},
 		},
 		{
 			name: "a range variable is an element of the collection",
@@ -346,7 +363,7 @@ type Cart struct {
 		{"raw", opaque, false},
 		{"text", opaque, false},
 		{"ledger", artifact.Named("billing", "Ledger"), false},
-		{"stack", artifact.Named("", "Stack"), false},
+		{"stack", artifact.Reference{Shape: artifact.ShapeNamed, Name: "Stack", Arguments: artifact.ArgumentsOf(artifact.Named("", "Item"))}, false},
 		{"a", artifact.Named("", "int"), false},
 		{"b", artifact.Named("", "int"), false},
 	}

@@ -13,6 +13,17 @@ type Hop struct {
 	Home    string // Pacote do tipo a quem o salto é feito; vazio quando não se sabe
 	object  bool   // O tipo é declarado no Project e tem comportamento
 	outside bool   // O tipo é de um pacote que o Project não contém
+	stays   bool   // A chamada devolve o próprio tipo a quem foi feita
+}
+
+// keepsReceiver informa se, depois do salto, a cadeia continua falando com o mesmo objeto: o
+// método devolve o tipo do seu receptor. Quando o tipo não se resolve no Project, resta o nome
+// do método, comparado com os métodos fluentes que o Artifact enxerga.
+func (h Hop) keepsReceiver(fluentNames map[string]bool) bool {
+	if h.object || h.stays {
+		return h.stays
+	}
+	return fluentNames[h.Name]
 }
 
 // talksToStranger informa se o salto atravessa um objeto: toda chamada atravessa, e a leitura de
@@ -56,6 +67,16 @@ func (h Hops) strangers() int {
 	return strangers
 }
 
+// StayOnReceiver informa se todo salto antes do último mantém a cadeia no mesmo objeto. O
+// último pode ser um método terminal (ex: Build(), Execute()). Uma cadeia de um salto só não
+// tem salto intermediário.
+func (h Hops) StayOnReceiver(fluentNames map[string]bool) bool {
+	if len(h) < 2 {
+		return false
+	}
+	return !slices.ContainsFunc(h[:len(h)-1], func(hop Hop) bool { return !hop.keepsReceiver(fluentNames) })
+}
+
 // with devolve os saltos com mais um, quando há um salto a acrescentar.
 func (h Hops) with(hop Hop, taken bool) Hops {
 	if !taken {
@@ -91,12 +112,23 @@ func (b bearing) leading() Reference {
 }
 
 // hop descreve o salto dado a partir deste ponto; um passo de elemento não é um salto.
-func (b bearing) hop(step string, object, outside bool) (Hop, bool) {
+func (b bearing) hop(step string, asked Hop) (Hop, bool) {
 	if step == elementStep || step == leadingStep {
 		return Hop{}, false
 	}
-	name, called := strings.CutSuffix(step, callSuffix)
-	return Hop{Name: name, Called: called, Home: b.home, object: object, outside: outside}, true
+	asked.Name, asked.Called = strings.CutSuffix(step, callSuffix)
+	asked.Home = b.home
+	return asked, true
+}
+
+// typeOfPossession devolve onde se resolve e qual é o tipo de uma posse alcançada deste ponto.
+func (b bearing) typeOfPossession(reached Possession) (*Artifact, Reference) {
+	return b.nature.typeOfPossession(reached)
+}
+
+// sameTypeAs informa se os dois pontos da cadeia estão no mesmo tipo declarado no Project.
+func (b bearing) sameTypeAs(other bearing) bool {
+	return b.nature.sameAs(other.nature)
 }
 
 // Hops resolve os saltos de uma Chain: a quem cada um é feito, seguindo o tipo de quem inicia a
@@ -106,18 +138,36 @@ func (p *Project) Hops(within *Artifact, chain Chain) Hops {
 	at := p.bearingOf(within, route.Root)
 	hops := make(Hops, 0, len(route.Path))
 	for step := range route.Steps() {
-		hops = hops.with(at.hop(step, p.isObject(at.nature), p.isOutside(at.home)))
-		at = p.beyond(at, step)
+		next := p.beyond(at, step)
+		asked := Hop{object: p.isObject(at.nature), outside: p.isOutside(at.home), stays: at.sameTypeAs(next)}
+		hops = hops.with(at.hop(step, asked))
+		at = next
 	}
 	return hops.last(len(chain.Steps))
 }
 
 // isObject informa se a natureza é um tipo do Project com comportamento, e não uma estrutura de dados.
 func (p *Project) isObject(nature Nature) bool {
-	if !nature.IsDeclared() {
+	return p.behaves(nature, 0)
+}
+
+// behaves informa se um tipo declarado no Project tem comportamento: não é um struct, declara
+// algum método ou embute um tipo que tem, cujos métodos passam a ser seus.
+func (p *Project) behaves(nature Nature, depth int) bool {
+	if !nature.IsDeclared() || depth >= resolutionDepth {
 		return false
 	}
-	return !nature.IsStruct() || p.behaved[nature.Identity()]
+	if !nature.IsStruct() || p.behaved[nature.Identity()] {
+		return true
+	}
+	return p.embedsBehavior(nature.Declaration, depth)
+}
+
+// embedsBehavior informa se algum campo embutido do struct é um tipo com comportamento.
+func (p *Project) embedsBehavior(owner Declaration, depth int) bool {
+	return owner.embedsAny(func(embedded FieldSpec) bool {
+		return p.behaves(p.NatureOf(owner.source, embedded.Type), depth+1)
+	})
 }
 
 // isOutside informa se o pacote é conhecido e não faz parte do Project: uma biblioteca externa.
@@ -180,7 +230,7 @@ func (p *Project) beyond(at bearing, step string) bearing {
 	if !found {
 		return bearing{}
 	}
-	return p.bearingOf(reached.written(), reached.Field.Type)
+	return p.bearingOf(at.typeOfPossession(reached))
 }
 
 // held situa o que uma coleção ou um iterador guarda.
@@ -197,6 +247,5 @@ func (p *Project) returned(holder Nature, method string) bearing {
 	if !found {
 		return bearing{}
 	}
-	result := p.deeds[called]
-	return p.bearingOf(result.written, result.result)
+	return p.bearingOf(holder.typeOfResult(p.deeds[called]))
 }

@@ -59,7 +59,7 @@ One step of a **Chain**: a call made on a value, or a read of one of its fields.
 _Avoid_: Link, segment, dot
 
 **Data Structure**:
-A struct that declares no method: it exposes its data and has no **Behavior** to ask, so reading through it is not talking to a **Stranger**.
+A struct that declares no method and embeds no type that has one: it exposes its data and has no **Behavior** to ask, so reading through it is not talking to a **Stranger**.
 _Avoid_: DTO, value object, record
 
 **Block**:

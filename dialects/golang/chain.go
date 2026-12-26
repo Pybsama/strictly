@@ -85,7 +85,7 @@ func (i *itinerary) record(expr ast.Expr) {
 		Initiator:     start.name,
 		IsPackageCall: start.isIdentifier && i.packages[start.name],
 		Steps:         taken.names(),
-		Route:         taken.from(i.origins.of(start.node)),
+		Route:         start.route(taken, i.origins),
 		At:            artifact.Location{Path: i.path, Line: position.Line, Column: position.Column},
 	})
 }
@@ -123,7 +123,38 @@ func (i *itinerary) inspect(exprs ...ast.Expr) {
 type origin struct {
 	name         string
 	node         ast.Expr
-	isIdentifier bool // A bare name, the only origin that can be a package
+	isIdentifier bool     // A bare name, the only origin that can be a package
+	asserted     ast.Expr // The last type assertion on the way (v.(T)); nil when there is none
+	after        int      // Hops written after that assertion
+}
+
+// assertedAt remembers the type assertion a chain passes through: from there on, the type is
+// the one the assertion names, whatever led to it.
+func (o origin) assertedAt(assertion *ast.TypeAssertExpr, after int) origin {
+	o.asserted, o.after = assertion, after
+	return o
+}
+
+// typedAt is the expression that gives the chain its type: the assertion, or the origin itself.
+func (o origin) typedAt() ast.Expr {
+	if o.asserted != nil {
+		return o.asserted
+	}
+	return o.node
+}
+
+// route writes the chain as the Access it reaches, from the type it is known to have.
+func (o origin) route(taken trail, known origins) artifact.Access {
+	typed := o.typedHops(taken)
+	return typed.from(known.of(o.typedAt()))
+}
+
+// typedHops keeps the hops whose type is known from where the chain is typed.
+func (o origin) typedHops(taken trail) trail {
+	if o.asserted == nil {
+		return taken
+	}
+	return taken[len(taken)-o.after:]
 }
 
 // hop is one step of a chain as written: a call, the read of a field, or the element taken by
@@ -220,6 +251,9 @@ func unwindChain(expr ast.Expr, taken trail, called bool) (origin, trail) {
 		return origin{name: "func", node: node}, taken
 	case *ast.Ident:
 		return origin{name: node.Name, node: node, isIdentifier: true}, taken
+	case *ast.TypeAssertExpr:
+		start, whole := unwindChain(node.X, taken, false)
+		return start.assertedAt(node, len(taken)), whole
 	}
 	if wrapped, isWrapper := wrappedBy(expr); isWrapper {
 		return unwindChain(wrapped, taken, false)
@@ -245,8 +279,6 @@ func wrappedBy(expr ast.Expr) (ast.Expr, bool) {
 	case *ast.StarExpr:
 		return node.X, true
 	case *ast.UnaryExpr:
-		return node.X, true
-	case *ast.TypeAssertExpr:
 		return node.X, true
 	case *ast.IndexListExpr:
 		return node.X, true

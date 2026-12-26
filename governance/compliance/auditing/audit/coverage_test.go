@@ -664,3 +664,143 @@ func Deep(w *Wallet, xs []int) int {
 		"app/app.go:23 demeter/train-wreck",
 	)
 }
+
+func TestConduct_TrainWreckResolvesTypesBeyondTheDeclaration(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+import "net/http"
+
+type Query struct{ limit int }
+
+func (q *Query) Where(string) *Query { return q }
+func (q *Query) Run() []Row          { return nil }
+
+type Row struct{ cells Cells }
+
+func (r Row) Cells() Cells { return r.cells }
+
+type Cells struct{ size int }
+
+func (c Cells) Where(string) Row { return Row{} }
+func (c Cells) Size() int        { return c.size }
+
+type Audited struct{ by string }
+
+func (a Audited) By() string { return a.by }
+
+type Profile struct {
+	Audited
+	Home Address
+}
+
+type Address struct {
+	Audited
+	City string
+}
+
+type Account struct{ profile Profile }
+
+func Fluent(q *Query, c Cells) int {
+	q.Where("a").Where("b").Run()
+	return c.Where("a").Cells().Size()
+}
+
+func Embedded(a Account) string {
+	return a.profile.Home.City
+}
+
+func Indexed(q *Query) int {
+	return q.Run()[0].cells.size
+}
+
+func Inferred(v any, queue chan *Row, load func() *Row, respond func() *http.Response) {
+	v.(*Row).Cells().Size()
+	row := <-queue
+	row.Cells().Size()
+	load().Cells().Size()
+	respond().Request.URL.Query().Get("id")
+}
+`,
+	})
+	assertViolations(t, guided(t, root, "app", trust.Axiom),
+		"app/app.go:37 don't hand your wallet to strangers: 'c.Where.Cells.Size' reaches 3 hops deep",
+		"app/app.go:41 don't hand your wallet to strangers: 'a.profile.Home.City' reaches 2 hops deep",
+		"app/app.go:45 don't hand your wallet to strangers: 'q.Run.cells.size' reaches 3 hops deep",
+		"app/app.go:49 don't hand your wallet to strangers: 'v.Cells.Size' reaches 2 hops deep",
+		"app/app.go:51 don't hand your wallet to strangers: 'row.Cells.Size' reaches 2 hops deep",
+		"app/app.go:52 don't hand your wallet to strangers: 'load.Cells.Size' reaches 2 hops deep",
+	)
+}
+
+func TestConduct_CollectionsBehindGenericsIteratorsAndFunctionVariables(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+type Order struct {
+	id    string
+	lines []string
+}
+
+type Stack[T any] struct{ items []T }
+
+func (s *Stack[E]) Pop() E {
+	var zero E
+	return zero
+}
+
+type Pair[K comparable, V any] struct {
+	key   K
+	value V
+}
+
+type Shop struct {
+	name   string
+	orders Stack[Order]
+	latest Pair[string, Order]
+}
+
+func (s *Shop) Each() func(yield func(Order) bool) { return nil }
+
+func (s *Shop) Indexed() func(func(int, Order) bool) { return nil }
+
+func Generic(s *Shop) {
+	popped := s.orders.Pop()
+	clear(popped.lines)
+	for _, each := range s.orders.items {
+		clear(each.lines)
+	}
+	clear(s.latest.value.lines)
+}
+
+func Walk(s *Shop) {
+	for o := range s.Each() {
+		clear(o.lines)
+	}
+	for _, o := range s.Indexed() {
+		clear(o.lines)
+	}
+}
+
+var wipe = func(lines []string) { clear(lines) }
+
+var keep = func(lines []string) int { return len(lines) }
+
+func (o *Order) Reset() int {
+	wipe(o.lines)
+	return keep(o.lines)
+}
+`,
+	})
+	assertViolations(t, guided(t, root, "app", collections.Axiom),
+		"app/app.go:32 collection 'Order.lines' is mutated in 'Generic'",
+		"app/app.go:33 collection 'Stack.items' is iterated in 'Generic' outside its dedicated type 'Stack'",
+		"app/app.go:34 collection 'Order.lines' is mutated in 'Generic'",
+		"app/app.go:36 collection 'Order.lines' is mutated in 'Generic'",
+		"app/app.go:41 collection 'Order.lines' is mutated in 'Walk'",
+		"app/app.go:44 collection 'Order.lines' is mutated in 'Walk'",
+		"app/app.go:53 collection 'Order.lines' is mutated in 'Reset' through 'wipe'",
+	)
+}

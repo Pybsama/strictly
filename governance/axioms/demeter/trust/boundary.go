@@ -38,7 +38,7 @@ func (b Boundary) depth(met encounter) int {
 	if met.chain.IsPackageCall {
 		return 0
 	}
-	if b.allowFluent && met.chain.StaysOnReceiver(met.fluentMethods) {
+	if b.allowFluent && met.hops.StayOnReceiver(met.fluentMethods) {
 		return 0
 	}
 	strangers := met.hops.Strangers()

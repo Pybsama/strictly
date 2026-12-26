@@ -193,14 +193,18 @@ func TestInspect_GivesEachChainTheTypeItStartsAt(t *testing.T) {
 
 type Cart struct{ wallet Wallet }
 
-func (c *Cart) F(orders []Order) {
+func (c *Cart) F(orders []Order, v any) {
 	c.wallet.Pocket().Open()
 	orders[0].customer.Name()
 	w := c.wallet
 	w.pocket.coins.Count()
 	made := load()
 	made.Ship().Track()
-	unknown := <-queue
+	received := <-queue
+	received.Ship().Track()
+	v.(Order).customer.Name()
+	c.wallet.owner.(*Cart).wallet.Pocket()
+	unknown := min(1, 2)
 	unknown.Ship().Track()
 }
 `
@@ -219,6 +223,9 @@ func (c *Cart) F(orders []Order) {
 		"NAMED Order customer Name()",
 		"NAMED Cart wallet pocket coins Count()",
 		"RESULT load Ship() Track()",
+		"VARIABLE queue [<] Ship() Track()",
+		"NAMED Order customer Name()",
+		"NAMED Cart wallet Pocket()",
 		"  Ship() Track()",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {

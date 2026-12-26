@@ -35,6 +35,11 @@ func (f Fields) Named(name string) (FieldSpec, bool) {
 	return f[at], true
 }
 
+// anyEmbedded informa se algum campo embutido satisfaz a condição.
+func (f Fields) anyEmbedded(matches func(FieldSpec) bool) bool {
+	return slices.ContainsFunc(f, func(field FieldSpec) bool { return field.IsEmbedded && matches(field) })
+}
+
 // Names devolve um índice rápido com o nome de cada campo.
 func (f Fields) Names() map[string]bool {
 	names := make(map[string]bool, len(f))
@@ -48,12 +53,18 @@ func (f Fields) Names() map[string]bool {
 // ou um tipo definido/alias sobre outro tipo.
 type TypeSpec struct {
 	Name       string
-	Underlying Reference // Forma do tipo subjacente (STRUCT, COLLECTION, NAMED ou OPAQUE)
-	IsAlias    bool      // true para alias transparente (ex: type Items = []Item)
+	Underlying Reference  // Forma do tipo subjacente (STRUCT, COLLECTION, NAMED ou OPAQUE)
+	IsAlias    bool       // true para alias transparente (ex: type Items = []Item)
+	Parameters Parameters // Parâmetros de tipo de um tipo genérico (type Stack[T any])
 	Fields     Fields
 	Methods    Methods // Métodos declarados por uma interface
 	LineCount  int
 	At         Location
+}
+
+// EmbedsAny informa se algum campo embutido do tipo satisfaz a condição.
+func (t TypeSpec) EmbedsAny(matches func(FieldSpec) bool) bool {
+	return t.Fields.anyEmbedded(matches)
 }
 
 // AllFields percorre as posses diretas do tipo.

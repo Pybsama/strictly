@@ -7,19 +7,20 @@ import (
 
 // Behavior representa um comportamento executável (método ou função).
 type Behavior struct {
-	Name       string
-	OwnerType  string    // Vazio se for função isolada; nome da struct/classe se for método
-	OwnerAlias string    // Alias do receiver (ex: "c", "this", "self")
-	ReturnType string    // ex: "QueryBuilder" (normalizado sem ponteiro/referência)
-	Result     Reference // Forma do primeiro valor devolvido; zero quando não devolve nada
-	Chains     Chains
-	Blocks     Blocks
-	Handlings  Handlings
-	Intakes    Intakes   // Manipulações aplicadas aos próprios parâmetros
-	Handovers  Handovers // Campos entregues como argumento a outras funções
-	Forwards   Forwards  // Parâmetros repassados como argumento a outras funções
-	Yields     Access    // Campo ou variável de pacote devolvido como está; zero quando não há
-	Nested     Behaviors
+	Name            string
+	OwnerType       string     // Vazio se for função isolada; nome da struct/classe se for método
+	OwnerAlias      string     // Alias do receiver (ex: "c", "this", "self")
+	OwnerParameters Parameters // Parâmetros de tipo como o receiver os nomeia (func (s *Stack[E]))
+	ReturnType      string     // ex: "QueryBuilder" (normalizado sem ponteiro/referência)
+	Result          Reference  // Forma do primeiro valor devolvido; zero quando não devolve nada
+	Chains          Chains
+	Blocks          Blocks
+	Handlings       Handlings
+	Intakes         Intakes   // Manipulações aplicadas aos próprios parâmetros
+	Handovers       Handovers // Campos entregues como argumento a outras funções
+	Forwards        Forwards  // Parâmetros repassados como argumento a outras funções
+	Yields          Access    // Campo ou variável de pacote devolvido como está; zero quando não há
+	Nested          Behaviors
 }
 
 // EachChain percorre todas as cadeias de colaboração deste comportamento e seus blocos internos.

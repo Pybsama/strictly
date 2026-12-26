@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
@@ -113,6 +114,9 @@ func (i initializing) behaviorOf(spec *ast.ValueSpec) artifact.Behaviors {
 	if len(spec.Values) == 0 {
 		return nil
 	}
+	if held, isFunction := functionHeldBy(spec); isFunction {
+		return behaviorsDeclaredBy(i.fset, i.path, held, i.packages, i.scope)
+	}
 	written := make([]ast.Node, 0, len(spec.Values))
 	for _, value := range spec.Values {
 		written = append(written, value)
@@ -133,6 +137,19 @@ func (i initializing) behaviorOf(spec *ast.ValueSpec) artifact.Behaviors {
 		return nil
 	}
 	return artifact.Behaviors{behavior}
+}
+
+// functionHeldBy reads `var name = func(...) { ... }` as the function it declares in all but
+// syntax: the same name, parameters, results and body.
+func functionHeldBy(spec *ast.ValueSpec) (*ast.FuncDecl, bool) {
+	if len(spec.Names) != 1 || len(spec.Values) != 1 {
+		return nil, false
+	}
+	literal, isFunction := spec.Values[0].(*ast.FuncLit)
+	if !isFunction {
+		return nil, false
+	}
+	return &ast.FuncDecl{Name: spec.Names[0], Type: literal.Type, Body: literal.Body}, true
 }
 
 func extractImports(file *ast.File) artifact.Imports {
@@ -182,6 +199,7 @@ func extractType(fset *token.FileSet, path string, ts *ast.TypeSpec) artifact.Ty
 		Name:       ts.Name.Name,
 		Underlying: referenceOf(ts.Type),
 		IsAlias:    ts.Assign != token.NoPos,
+		Parameters: namesOf(ts.TypeParams),
 		Fields:     extractFields(fset, path, ts.Type),
 		Methods:    extractMethods(ts.Type),
 		LineCount:  end.Line - start.Line + 1,
@@ -267,11 +285,7 @@ func fieldsDeclaredBy(fset *token.FileSet, path string, f *ast.Field) []artifact
 // referenceOf translates a Go type expression into the structural shape the axioms reason about.
 // Pointers and generic instantiations are transparent; []byte and []rune are raw text, not collections.
 func referenceOf(expr ast.Expr) artifact.Reference {
-	switch t := expr.(type) {
-	case *ast.ParenExpr:
-		return referenceOf(t.X)
-	case *ast.StarExpr:
-		return referenceOf(t.X)
+	switch t := pointed(expr).(type) {
 	case *ast.IndexExpr:
 		return instantiated(t.X, t.Index)
 	case *ast.IndexListExpr:
@@ -280,6 +294,10 @@ func referenceOf(expr ast.Expr) artifact.Reference {
 		return sequenceReference(t)
 	case *ast.MapType:
 		return artifact.CollectionOf(referenceOf(t.Value))
+	case *ast.ChanType:
+		return artifact.SequenceOf(referenceOf(t.Value))
+	case *ast.FuncType:
+		return iteratorReference(t)
 	case *ast.StructType:
 		return artifact.Reference{Shape: artifact.ShapeStruct}
 	case *ast.Ident:
@@ -288,6 +306,60 @@ func referenceOf(expr ast.Expr) artifact.Reference {
 		return qualifiedReference(t)
 	}
 	return artifact.Reference{Shape: artifact.ShapeOpaque}
+}
+
+// iteratorReference recognizes an iterator written by hand, without the names of package iter:
+// func(yield func(T) bool) delivers T, and func(yield func(K, V) bool) delivers pairs of V.
+// Any other function type is opaque.
+func iteratorReference(signature *ast.FuncType) artifact.Reference {
+	delivered := deliveredBy(signature)
+	switch len(delivered) {
+	case 1:
+		return artifact.SequenceOf(referenceOf(delivered[0]))
+	case 2:
+		return artifact.PairsOf(referenceOf(delivered[1]))
+	}
+	return artifact.Reference{Shape: artifact.ShapeOpaque}
+}
+
+// deliveredBy lists the types an iterator function hands to its yield function, one per value;
+// nothing when the signature is not that of an iterator.
+func deliveredBy(signature *ast.FuncType) []ast.Expr {
+	if signature.Results != nil && len(signature.Results.List) > 0 {
+		return nil
+	}
+	if signature.Params == nil || len(signature.Params.List) != 1 {
+		return nil
+	}
+	yield, isFunction := signature.Params.List[0].Type.(*ast.FuncType)
+	if !isFunction || !returnsBool(yield) || yield.Params == nil {
+		return nil
+	}
+	var delivered []ast.Expr
+	for _, parameter := range yield.Params.List {
+		delivered = append(delivered, slices.Repeat([]ast.Expr{parameter.Type}, max(len(parameter.Names), 1))...)
+	}
+	return delivered
+}
+
+// returnsBool reports whether a function type returns exactly one bool.
+func returnsBool(signature *ast.FuncType) bool {
+	if signature.Results == nil || len(signature.Results.List) != 1 {
+		return false
+	}
+	result, isName := signature.Results.List[0].Type.(*ast.Ident)
+	return isName && result.Name == "bool"
+}
+
+// pointed strips the parentheses and the pointers written around a type: (T), *T and **T are T.
+func pointed(expr ast.Expr) ast.Expr {
+	switch t := expr.(type) {
+	case *ast.ParenExpr:
+		return pointed(t.X)
+	case *ast.StarExpr:
+		return pointed(t.X)
+	}
+	return expr
 }
 
 // instantiated translates a generic instantiation. The iterators of the standard library are
@@ -300,7 +372,13 @@ func instantiated(generic ast.Expr, arguments ...ast.Expr) artifact.Reference {
 	if isIterator(generic, "Seq2") && len(arguments) == 2 {
 		return artifact.PairsOf(referenceOf(arguments[1]))
 	}
-	return referenceOf(generic)
+	named := referenceOf(generic)
+	written := make([]artifact.Reference, 0, len(arguments))
+	for _, argument := range arguments {
+		written = append(written, referenceOf(argument))
+	}
+	named.Arguments = artifact.ArgumentsOf(written...)
+	return named
 }
 
 func isIterator(generic ast.Expr, name string) bool {
@@ -362,6 +440,7 @@ func extractBehavior(fset *token.FileSet, path string, fn *ast.FuncDecl) artifac
 
 	if fn.Recv != nil && len(fn.Recv.List) > 0 {
 		b.OwnerAlias, b.OwnerType = receiverOf(fn.Recv.List[0])
+		b.OwnerParameters = receiverParameters(fn.Recv.List[0].Type)
 	}
 
 	if fn.Type != nil && fn.Type.Results != nil && len(fn.Type.Results.List) > 0 {
@@ -374,6 +453,43 @@ func extractBehavior(fset *token.FileSet, path string, fn *ast.FuncDecl) artifac
 	}
 
 	return b
+}
+
+// namesOf lists the names declared by a list of type parameters ([K comparable, V any] => K, V).
+func namesOf(list *ast.FieldList) artifact.Parameters {
+	if list == nil {
+		return nil
+	}
+	var names artifact.Parameters
+	for _, declared := range list.List {
+		names = append(names, identifiers(declared.Names)...)
+	}
+	return names
+}
+
+func identifiers(written []*ast.Ident) []string {
+	names := make([]string, 0, len(written))
+	for _, name := range written {
+		names = append(names, name.Name)
+	}
+	return names
+}
+
+// receiverParameters lists the type parameters as a method names them on its receiver:
+// func (s *Stack[E]) names the parameter of Stack as E, whatever the type declaration calls it.
+func receiverParameters(receiver ast.Expr) artifact.Parameters {
+	var written []ast.Expr
+	switch generic := pointed(receiver).(type) {
+	case *ast.IndexExpr:
+		written = []ast.Expr{generic.Index}
+	case *ast.IndexListExpr:
+		written = generic.Indices
+	}
+	names := make(artifact.Parameters, 0, len(written))
+	for _, parameter := range written {
+		names = append(names, unwrapTypeName(parameter))
+	}
+	return names
 }
 
 // receiverOf returns the alias and the type name of a method receiver.

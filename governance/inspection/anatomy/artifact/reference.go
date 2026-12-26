@@ -25,7 +25,8 @@ type Reference struct {
 	Shape     Shape
 	Qualifier string // Nome local do pacote importado; vazio quando é do próprio pacote
 	Name      string
-	Nesting   int // Coleções entre esta e o tipo nomeado dos elementos: 1 em [][]Order
+	Nesting   int       // Coleções entre esta e o tipo nomeado dos elementos: 1 em [][]Order
+	Arguments Arguments // Tipos passados de um tipo genérico (Stack[Order]); zero quando não há
 }
 
 // Named constrói a Reference de um tipo declarado, qualificado ou não.

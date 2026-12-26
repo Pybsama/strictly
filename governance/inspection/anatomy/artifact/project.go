@@ -49,6 +49,16 @@ func (d Declaration) fieldNames() map[string]bool {
 	return d.Spec.FieldNames()
 }
 
+// embedsAny informa se algum campo embutido do tipo satisfaz a condição.
+func (d Declaration) embedsAny(matches func(FieldSpec) bool) bool {
+	return d.Spec.EmbedsAny(matches)
+}
+
+// parameters devolve os parâmetros de tipo do tipo declarado.
+func (d Declaration) parameters() Parameters {
+	return d.Spec.Parameters
+}
+
 // fields devolve as posses diretas do tipo declarado.
 func (d Declaration) fields() Fields {
 	return d.Spec.Fields
@@ -87,6 +97,33 @@ type Nature struct {
 	Declaration Declaration // Tipo declarado por trás da natureza; zero para coleção direta ou tipo de fora do Project
 	holds       Reference   // A coleção ou o iterador como foi escrito, com o tipo do que guarda
 	written     *Artifact   // Artifact onde esse tipo foi escrito
+	instance    instance    // Tipos passados, quando a natureza é a instância de um tipo genérico
+}
+
+// instantiated devolve a natureza como instância de um tipo genérico, com os tipos escritos
+// na Reference que levou até ela.
+func (n Nature) instantiated(ref Reference, within *Artifact) Nature {
+	n.instance = instance{arguments: ref.Arguments, written: within}
+	return n
+}
+
+// typeOfField devolve o Artifact onde o tipo de um campo desta natureza se resolve e esse tipo,
+// com os parâmetros de tipo trocados pelos tipos passados.
+func (n Nature) typeOfField(owner Declaration, field FieldSpec) (*Artifact, Reference) {
+	held, written := n.instance.resolve(owner.parameters(), field.Type, owner.source)
+	return written, held
+}
+
+// typeOfPossession devolve onde se resolve e qual é o tipo de uma posse alcançada nesta natureza.
+func (n Nature) typeOfPossession(reached Possession) (*Artifact, Reference) {
+	return n.typeOfField(reached.Owner, reached.Field)
+}
+
+// typeOfResult devolve o Artifact onde o tipo devolvido por um método desta natureza se resolve
+// e esse tipo, com os parâmetros de tipo trocados pelos tipos passados.
+func (n Nature) typeOfResult(returned deed) (*Artifact, Reference) {
+	result, written := n.instance.resolve(returned.parameters, returned.result, returned.written)
+	return written, result
 }
 
 // holdsElements informa se a natureza guarda elementos: uma coleção ou um iterador.
@@ -112,6 +149,11 @@ func (n Nature) Identity() Identity {
 // home devolve o pacote que declara o tipo por trás da natureza.
 func (n Nature) home() string {
 	return n.Declaration.pkg()
+}
+
+// sameAs informa se as duas naturezas são o mesmo tipo declarado no Project.
+func (n Nature) sameAs(other Nature) bool {
+	return n.IsDeclared() && other.IsDeclared() && n.Identity() == other.Identity()
 }
 
 // IsDeclared informa se há um tipo declarado no Project por trás da natureza.
@@ -164,11 +206,6 @@ func (p Possession) OwnerType() Identity {
 // Companions conta os outros campos que dividem o tipo com este.
 func (p Possession) Companions() int {
 	return len(p.Owner.fields()) - 1
-}
-
-// written devolve o Artifact onde o campo foi escrito.
-func (p Possession) written() *Artifact {
-	return p.Owner.source
 }
 
 // IsOwned informa se a posse é o campo de um tipo, e não uma variável de pacote.
@@ -250,11 +287,12 @@ func performedBy(source *Artifact, behavior Behavior) routine {
 // deed é o que o Project sabe de uma função ou método: o que devolve, o que faz com os
 // próprios parâmetros e o Artifact onde foi escrito.
 type deed struct {
-	written  *Artifact
-	result   Reference
-	yields   Access
-	intakes  Intakes
-	forwards Forwards
+	written    *Artifact
+	result     Reference
+	parameters Parameters // Parâmetros de tipo do dono, como o método os nomeia
+	yields     Access
+	intakes    Intakes
+	forwards   Forwards
 }
 
 // handles devolve as manipulações que a função aplica ao parâmetro da posição dada.
@@ -277,11 +315,12 @@ type deeds map[routine]deed
 func (d deeds) record(source *Artifact) {
 	for behavior := range source.AllBehaviors() {
 		d[performedBy(source, behavior)] = deed{
-			written:  source,
-			result:   behavior.Result,
-			yields:   behavior.Yields,
-			intakes:  behavior.Intakes,
-			forwards: behavior.Forwards,
+			written:    source,
+			result:     behavior.Result,
+			parameters: behavior.OwnerParameters,
+			yields:     behavior.Yields,
+			intakes:    behavior.Intakes,
+			forwards:   behavior.Forwards,
 		}
 	}
 	for spec := range source.AllTypes() {
@@ -293,7 +332,7 @@ func (d deeds) record(source *Artifact) {
 func (d deeds) recordInterface(source *Artifact, spec TypeSpec) {
 	owner := Identity{Package: source.Package, Name: spec.Name}
 	for method := range spec.AllMethods() {
-		d[routine{Owner: owner, Name: method.Name}] = deed{written: source, result: method.Result}
+		d[routine{Owner: owner, Name: method.Name}] = deed{written: source, result: method.Result, parameters: spec.Parameters}
 	}
 }
 
@@ -650,7 +689,7 @@ func (p *Project) resultOf(holder Nature, method string) (Nature, bool) {
 	if !found || !returned.returnsTraceable() {
 		return Nature{}, false
 	}
-	return p.NatureOf(returned.written, returned.result), true
+	return p.NatureOf(holder.typeOfResult(returned)), true
 }
 
 func (p *Project) possessionOf(holder Nature, fieldName string) (Possession, bool) {
@@ -661,7 +700,7 @@ func (p *Project) possessionOf(holder Nature, fieldName string) (Possession, boo
 	if !found {
 		return Possession{}, false
 	}
-	return Possession{Owner: owner, Field: field, Nature: p.NatureOf(owner.source, field.Type)}, true
+	return Possession{Owner: owner, Field: field, Nature: p.NatureOf(holder.typeOfField(owner, field))}, true
 }
 
 // fieldOf procura o campo no próprio tipo e, se não achar, nos tipos embutidos (campos promovidos).
@@ -711,7 +750,8 @@ func (p *Project) natureOf(within *Artifact, ref Reference, depth int) Nature {
 	if !found || depth >= resolutionDepth {
 		return Nature{Shape: ShapeOpaque}
 	}
-	return p.natureOfDeclaration(declaration, depth)
+	nature := p.natureOfDeclaration(declaration, depth)
+	return nature.instantiated(ref, within)
 }
 
 // natureOfResult resolve o que uma função de pacote devolve. Quando não há função com esse nome,

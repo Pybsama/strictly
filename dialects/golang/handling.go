@@ -27,7 +27,24 @@ var predeclared = map[string]bool{"nil": true, "true": true, "false": true, "iot
 type binding struct {
 	access   artifact.Access
 	known    bool
-	argument int // 1-based position when the name stands for a parameter of the function; 0 otherwise
+	argument int                // 1-based position when the name stands for a parameter of the function; 0 otherwise
+	returns  artifact.Reference // What calling the name gives, when it holds a function; zero otherwise
+	routine  bool               // A package-level variable initialized with a function literal: called like a function
+}
+
+// calling is what a name that holds a function stands for: nothing by itself, and a value of
+// the type the function returns when it is called.
+func calling(signature *ast.FuncType) binding {
+	return binding{returns: firstResult(signature)}
+}
+
+// declaredAs is what a variable declared with a type stands for.
+func declaredAs(declared ast.Expr) binding {
+	signature, isFunction := declared.(*ast.FuncType)
+	if isFunction && !referenceOf(declared).IsTraceable() {
+		return calling(signature)
+	}
+	return typed(referenceOf(declared))
 }
 
 func standingFor(access artifact.Access) binding {
@@ -315,7 +332,7 @@ func (w *witness) observe(node ast.Node) bool {
 	case *ast.FuncLit:
 		w.enclose(n)
 		return false
-	case *ast.Ident, *ast.CompositeLit:
+	case *ast.Ident, *ast.CompositeLit, *ast.TypeAssertExpr:
 		w.mark(n.(ast.Expr))
 	}
 	return true
@@ -425,7 +442,7 @@ func (w *witness) admitParameters(list *ast.FieldList) {
 // admitParameter declares the names of one parameter declaration (a, b T) and returns the
 // position after them.
 func (w *witness) admitParameter(field *ast.Field, position int) int {
-	held := typed(referenceOf(field.Type))
+	held := declaredAs(field.Type)
 	for offset, name := range field.Names {
 		held.argument = position + offset + 1
 		w.known.declare(name.Name, held)
@@ -434,9 +451,9 @@ func (w *witness) admitParameter(field *ast.Field, position int) int {
 }
 
 func (w *witness) admitField(field *ast.Field) {
-	ref := referenceOf(field.Type)
+	held := declaredAs(field.Type)
 	for _, name := range field.Names {
-		w.known.declare(name.Name, typed(ref))
+		w.known.declare(name.Name, held)
 	}
 }
 
@@ -475,7 +492,9 @@ func (w *witness) admitVariable(name *ast.Ident, held binding) {
 		return
 	}
 	w.variables.record(artifact.VariableSpec{Name: name.Name, Type: typeOf(held), At: w.at(name.Pos())})
-	w.known.declare(name.Name, standingFor(artifact.Access{Root: artifact.Variable("", name.Name)}))
+	itself := standingFor(artifact.Access{Root: artifact.Variable("", name.Name)})
+	itself.returns, itself.routine = held.returns, held.routine
+	w.known.declare(name.Name, itself)
 }
 
 // typeOf is the type a binding gives a variable: known only when the variable stands for a whole
@@ -490,7 +509,7 @@ func typeOf(held binding) artifact.Reference {
 // variable is what the i-th name of a var declaration stands for.
 func (w *witness) variable(spec *ast.ValueSpec, index int) binding {
 	if spec.Type != nil {
-		return typed(referenceOf(spec.Type))
+		return declaredAs(spec.Type)
 	}
 	if len(spec.Values) != len(spec.Names) {
 		return binding{}
@@ -500,6 +519,11 @@ func (w *witness) variable(spec *ast.ValueSpec, index int) binding {
 
 // valued is what a name stands for after it receives a value.
 func (w *witness) valued(name string, value ast.Expr) binding {
+	if literal, isFunction := value.(*ast.FuncLit); isFunction {
+		held := calling(literal.Type)
+		held.routine = w.surveying
+		return held
+	}
 	if w.argument(value) > 0 {
 		return w.known.held(unwrapped(value).(*ast.Ident).Name)
 	}
@@ -531,6 +555,8 @@ func (w *witness) access(expr ast.Expr) (artifact.Access, bool) {
 		return w.access(e.X)
 	case *ast.UnaryExpr:
 		return w.addressed(e)
+	case *ast.TypeAssertExpr:
+		return asserted(e)
 	case *ast.Ident:
 		return w.named(e)
 	case *ast.SelectorExpr:
@@ -555,11 +581,33 @@ func (w *witness) named(name *ast.Ident) (artifact.Access, bool) {
 	return artifact.Access{Root: artifact.Variable("", name.Name)}, true
 }
 
+// addressed resolves &x to x, and <-ch to what the channel delivers.
 func (w *witness) addressed(e *ast.UnaryExpr) (artifact.Access, bool) {
-	if e.Op != token.AND {
+	if e.Op == token.AND {
+		return w.access(e.X)
+	}
+	if e.Op == token.ARROW {
+		return w.received(e.X)
+	}
+	return artifact.Access{}, false
+}
+
+// received resolves a receive from a channel to the value it delivers.
+func (w *witness) received(channel ast.Expr) (artifact.Access, bool) {
+	source, known := w.access(channel)
+	if !known {
 		return artifact.Access{}, false
 	}
-	return w.access(e.X)
+	return source.Leading(), true
+}
+
+// asserted resolves v.(T) to a value of type T; the type switch form v.(type) names no type.
+func asserted(e *ast.TypeAssertExpr) (artifact.Access, bool) {
+	if e.Type == nil {
+		return artifact.Access{}, false
+	}
+	asserted := referenceOf(e.Type)
+	return artifact.Access{Root: asserted}, asserted.IsTraceable()
 }
 
 func (w *witness) selected(e *ast.SelectorExpr) (artifact.Access, bool) {
@@ -600,10 +648,24 @@ func (w *witness) returned(call *ast.CallExpr) (artifact.Access, bool) {
 }
 
 func (w *witness) returnedByFunction(fun *ast.Ident) (artifact.Access, bool) {
-	if _, isVariable := w.known.frameOf(fun.Name); isVariable || builtins[fun.Name] {
+	if _, isVariable := w.known.frameOf(fun.Name); isVariable {
+		return w.returnedByVariable(fun.Name)
+	}
+	if builtins[fun.Name] {
 		return artifact.Access{}, false
 	}
 	return artifact.Access{Root: artifact.Result("", fun.Name)}, true
+}
+
+// returnedByVariable resolves a call through a variable that holds a function. A package-level
+// variable initialized with a function literal is called like the function it holds; any other
+// gives a value of the type its function type returns.
+func (w *witness) returnedByVariable(name string) (artifact.Access, bool) {
+	held := w.known.held(name)
+	if held.routine {
+		return artifact.Access{Root: artifact.Result("", name)}, true
+	}
+	return artifact.Access{Root: held.returns}, held.returns.IsTraceable()
 }
 
 func (w *witness) returnedByMember(fun *ast.SelectorExpr) (artifact.Access, bool) {
