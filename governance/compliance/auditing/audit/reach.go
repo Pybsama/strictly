@@ -1,0 +1,167 @@
+package audit
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/djurnel/strictly/dialects/golang"
+	"github.com/djurnel/strictly/governance/compliance/auditing/charter"
+	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+)
+
+// assembleProject extends the audit target with the project packages it depends on,
+// so that types declared outside the files being judged can be resolved:
+// the rest of each target package and, transitively, every imported package of the same module.
+// External libraries are never read.
+func assembleProject(inspected []*artifact.Artifact, dedicated []artifact.Identity) (*artifact.Project, error) {
+	extent := &reach{modules: modules{}, visited: ledger{}, held: ledger{}}
+	for _, source := range inspected {
+		extent.hold(source)
+	}
+	for _, id := range dedicated {
+		extent.seek(id.Package)
+	}
+	extent.exhaust()
+
+	project := artifact.Assemble(extent.sources)
+	missing := slices.IndexFunc(dedicated, func(id artifact.Identity) bool { return !project.Declares(id) })
+	if missing >= 0 {
+		return nil, fmt.Errorf("dedicated type %q in %s does not exist in the project", dedicated[missing], charter.FileName)
+	}
+	return project, nil
+}
+
+// modules remembers the Go module of each directory seen.
+type modules map[string]golang.Module
+
+func (m modules) of(dir string) golang.Module {
+	if module, known := m[dir]; known {
+		return module
+	}
+	module := golang.ModuleOf(dir)
+	m[dir] = module
+	return module
+}
+
+// queue adds the directory of an import path to the worklist, for every module that declares it.
+func (m modules) queue(importPath string, into *worklist) {
+	for _, module := range m {
+		into.pushWithin(module, importPath)
+	}
+}
+
+// ledger marks what has already been taken, so nothing is read twice.
+type ledger map[string]bool
+
+// claim marks the entry and reports whether this was the first claim on it.
+func (l ledger) claim(entry string) bool {
+	if l[entry] {
+		return false
+	}
+	l[entry] = true
+	return true
+}
+
+// worklist holds the directories still to read.
+type worklist []string
+
+func (w *worklist) push(dir string) {
+	*w = append(*w, dir)
+}
+
+// pushWithin queues the directory of an import path only when the module declares that package.
+func (w *worklist) pushWithin(module golang.Module, importPath string) {
+	if dir, inProject := module.DirOf(importPath); inProject {
+		w.push(dir)
+	}
+}
+
+func (w *worklist) pop() (string, bool) {
+	last := len(*w) - 1
+	if last < 0 {
+		return "", false
+	}
+	dir := (*w)[last]
+	*w = (*w)[:last]
+	return dir, true
+}
+
+// gathered holds every Artifact that makes up the Project.
+type gathered []*artifact.Artifact
+
+func (g *gathered) add(source *artifact.Artifact) {
+	*g = append(*g, source)
+}
+
+// reach tracks how far into the Project an audit has read.
+type reach struct {
+	modules modules
+	visited ledger // Directories already read in full
+	held    ledger // Files already inspected
+	pending worklist
+	sources gathered
+}
+
+// hold takes an Artifact inspected as part of the audit target into the Project.
+func (r *reach) hold(source *artifact.Artifact) {
+	file, err := filepath.Abs(source.Path)
+	if err != nil {
+		return
+	}
+	r.held.claim(file)
+	r.settle(source, filepath.Dir(file))
+}
+
+// settle gives the Artifact its package identity and queues every directory it depends on.
+func (r *reach) settle(source *artifact.Artifact, dir string) {
+	module := r.modules.of(dir)
+	source.Package = module.PackageAt(dir)
+	r.sources.add(source)
+	r.pending.push(dir)
+	for imported := range source.AllImports() {
+		r.pending.pushWithin(module, imported.Path)
+	}
+}
+
+// seek queues the directory of a package named by import path.
+func (r *reach) seek(importPath string) {
+	r.modules.queue(importPath, &r.pending)
+}
+
+// exhaust reads pending directories until the Project holds everything the target depends on.
+func (r *reach) exhaust() {
+	for dir, more := r.pending.pop(); more; dir, more = r.pending.pop() {
+		r.read(dir)
+	}
+}
+
+func (r *reach) read(dir string) {
+	if !r.visited.claim(dir) {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		r.inspect(dir, entry)
+	}
+}
+
+func (r *reach) inspect(dir string, entry os.DirEntry) {
+	file := filepath.Join(dir, entry.Name())
+	if entry.IsDir() || !golang.IsSource(entry.Name()) || !r.held.claim(file) {
+		return
+	}
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return
+	}
+	source, err := golang.Inspect(file, src)
+	if err != nil {
+		return
+	}
+	r.settle(source, dir)
+}

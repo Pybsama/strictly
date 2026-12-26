@@ -1,0 +1,151 @@
+package artifact
+
+import (
+	"iter"
+	"slices"
+)
+
+type FieldSpec struct {
+	Name         string
+	TypeName     string
+	Type         Reference // Forma estrutural do tipo declarado do campo
+	IsPrimitive  bool      // int, string, float64, bool, etc.
+	IsCollection bool      // slice, array, map (ou ponteiro para um deles); bytes e runes crus não contam
+	IsEmbedded   bool      // Campo embutido (sem nome próprio)
+	At           Location
+}
+
+// Fields são as posses diretas de um tipo, na ordem em que foram declaradas.
+type Fields []FieldSpec
+
+// All percorre os campos na ordem de declaração.
+func (f Fields) All() iter.Seq[FieldSpec] {
+	return slices.Values(f)
+}
+
+// Named devolve o campo declarado com o nome dado.
+func (f Fields) Named(name string) (FieldSpec, bool) {
+	at := slices.IndexFunc(f, func(field FieldSpec) bool { return field.Name == name })
+	if at < 0 {
+		return FieldSpec{}, false
+	}
+	return f[at], true
+}
+
+// Names devolve um índice rápido com o nome de cada campo.
+func (f Fields) Names() map[string]bool {
+	names := make(map[string]bool, len(f))
+	for _, field := range f {
+		names[field.Name] = true
+	}
+	return names
+}
+
+// TypeSpec descreve um tipo declarado: uma estrutura/classe com suas posses diretas (campos),
+// ou um tipo definido/alias sobre outro tipo.
+type TypeSpec struct {
+	Name       string
+	Underlying Reference // Forma do tipo subjacente (STRUCT, COLLECTION, NAMED ou OPAQUE)
+	IsAlias    bool      // true para alias transparente (ex: type Items = []Item)
+	Fields     Fields
+	LineCount  int
+	At         Location
+}
+
+// AllFields percorre as posses diretas do tipo.
+func (t TypeSpec) AllFields() iter.Seq[FieldSpec] {
+	return t.Fields.All()
+}
+
+// Field devolve a posse direta com o nome dado.
+func (t TypeSpec) Field(name string) (FieldSpec, bool) {
+	return t.Fields.Named(name)
+}
+
+// FieldNames devolve um índice rápido das posses diretas do tipo.
+func (t TypeSpec) FieldNames() map[string]bool {
+	return t.Fields.Names()
+}
+
+// Types são os tipos declarados em um Artifact.
+type Types []TypeSpec
+
+// All percorre os tipos na ordem de declaração.
+func (t Types) All() iter.Seq[TypeSpec] {
+	return slices.Values(t)
+}
+
+// Named devolve o tipo declarado com o nome dado.
+func (t Types) Named(name string) (TypeSpec, bool) {
+	at := slices.IndexFunc(t, func(spec TypeSpec) bool { return spec.Name == name })
+	if at < 0 {
+		return TypeSpec{}, false
+	}
+	return t[at], true
+}
+
+// Import registra um pacote importado e o nome local opcional dado a ele.
+type Import struct {
+	Alias string
+	Path  string
+}
+
+// Imports são os pacotes importados por um Artifact.
+type Imports []Import
+
+// All percorre os pacotes importados na ordem de declaração.
+func (i Imports) All() iter.Seq[Import] {
+	return slices.Values(i)
+}
+
+// pathBehind devolve o caminho do pacote citado no arquivo pelo nome local dado.
+func (i Imports) pathBehind(qualifier string, declared packageNames) (string, bool) {
+	at := slices.IndexFunc(i, func(imported Import) bool {
+		return imported.localName(declared[imported.Path]) == qualifier
+	})
+	if at < 0 {
+		return "", false
+	}
+	return i[at].Path, true
+}
+
+// Artifact é o Aggregate Root que representa uma unidade de código normalizada.
+type Artifact struct {
+	Path        string
+	Dialect     string
+	Package     string // Identidade do pacote dentro do Project (ex: caminho de importação)
+	PackageName string // Nome declarado do pacote
+	Imports     Imports
+	Types       Types
+	Behaviors   Behaviors
+}
+
+// AllImports percorre os pacotes importados pelo Artifact.
+func (a *Artifact) AllImports() iter.Seq[Import] {
+	return a.Imports.All()
+}
+
+// AllTypes percorre os tipos declarados no Artifact.
+func (a *Artifact) AllTypes() iter.Seq[TypeSpec] {
+	return a.Types.All()
+}
+
+// AllBehaviors percorre os comportamentos declarados no Artifact.
+func (a *Artifact) AllBehaviors() iter.Seq[Behavior] {
+	return a.Behaviors.All()
+}
+
+// FieldsOwnedBy retorna um índice rápido das posses diretas de um tipo.
+func (a *Artifact) FieldsOwnedBy(typeName string) map[string]bool {
+	owner, _ := a.Types.Named(typeName)
+	return owner.FieldNames()
+}
+
+func (a *Artifact) FluentMethods() map[string]bool {
+	return a.Behaviors.FluentMethods()
+}
+
+// importedAs devolve o caminho do pacote que o Artifact cita pelo nome local dado.
+func (a *Artifact) importedAs(qualifier string, declared packageNames) (string, bool) {
+	return a.Imports.pathBehind(qualifier, declared)
+}

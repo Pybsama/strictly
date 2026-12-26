@@ -1,0 +1,46 @@
+---
+id: calisthenics/no-else
+category: calisthenics
+default_severity: warning
+ir_requirements:
+  - Behavior
+  - ControlBlock
+references:
+  - "Bay, J. (2008). Object Calisthenics. In The ThoughtWorks Anthology. Pragmatic Bookshelf."
+  - "Fowler, M. (2018). Refactoring: Improving the Design of Existing Code (Replace Nested Conditional with Guard Clauses)."
+---
+
+# Object Calisthenics #2: Don't Use the ELSE Keyword
+
+## 1. Abstract & Theoretical Foundation
+- **Core Concept:** Avoid `else` branches in conditional logic. Handle abnormal, invalid, or early-exit conditions upfront using **Guard Clauses** (`return`), leaving the main happy path unindented at the bottom of the routine.
+- **Mental Model (Bouncer at the Door):** A club bouncer checks IDs at the entrance and turns away anyone underage immediately (`if age < 18 { return ErrDenied }`). Once past the door, everyone inside enjoys the party without constantly re-checking if they belong there. `else` forces the reader to mentally track both branches simultaneously.
+- **Why it matters for AI-generated code:** AI assistants default to symmetric `if { ... } else { ... }` blocks, doubling branching paths and burying the primary business outcome inside nested scopes.
+
+## 2. Deterministic Heuristic (Algorithm)
+1. Traverse all `ControlBlock` nodes inside each `artifact.Behavior`.
+2. **Violation Condition:** Whenever a conditional node has a non-nil `ElseBranch` (or `else if` when `allow_else_if` is false), report a violation at the `else` token's location.
+
+## 3. Refactoring Guide (For AI Agents & Developers)
+Use **Guard Clauses** (early return) for validation/edge cases, or **Polymorphism / Strategy** when branching on object types or states.
+
+### ❌ Violation Example
+```go
+func Discount(user User) float64 {
+    if user.IsVIP() {
+        return 0.20
+    } else { // Violation!
+        return 0.05
+    }
+}
+```
+
+### ✅ Compliant Example
+```go
+func Discount(user User) float64 {
+    if user.IsVIP() {
+        return 0.20
+    }
+    return 0.05
+}
+```
