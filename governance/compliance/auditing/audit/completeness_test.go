@@ -3,6 +3,7 @@ package audit_test
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,12 +22,22 @@ func judge(t *testing.T, root, target string, axioms ...string) verdict.Verdict 
 	return judgment
 }
 
-// found renders each violation of an audit as "file:line axiom".
+// named reports whether a violation belongs to one of the axioms a test asked about, each given
+// by id or by category. A test that names none asks about every axiom.
+func named(axioms []string, axiom string) bool {
+	category, _, _ := strings.Cut(axiom, "/")
+	return len(axioms) == 0 || slices.Contains(axioms, axiom) || slices.Contains(axioms, category) || slices.Contains(axioms, "all")
+}
+
+// found renders each violation of the named axioms as "file:line axiom". Naming an axiom also
+// adds it to the audit, so an opt-in axiom is judged when a test names it.
 func found(t *testing.T, root, target string, axioms ...string) []string {
 	t.Helper()
-	violations := judge(t, root, target, axioms...).Violations()
-	rendered := make([]string, 0, len(violations))
-	for _, v := range violations {
+	var rendered []string
+	for _, v := range judge(t, root, target, axioms...).Violations() {
+		if !named(axioms, v.Axiom) {
+			continue
+		}
 		rel, _ := filepath.Rel(root, v.At.Path)
 		rendered = append(rendered, fmt.Sprintf("%s:%d %s", filepath.ToSlash(rel), v.At.Line, v.Axiom))
 	}
@@ -126,9 +137,73 @@ func TestConduct_RejectsASelectionThatNamesNoAxiom(t *testing.T) {
 		}
 	}
 
-	t.Run("a category selects every axiom under it", func(t *testing.T) {
-		assertViolations(t, found(t, root, ".", "calisthenics"), "cart/cart.go:11 calisthenics/first-class-collections")
+	t.Run("a category names every axiom under it", func(t *testing.T) {
 		assertViolations(t, found(t, root, ".", "demeter"))
+		assertViolations(t, found(t, root, ".", "calisthenics"),
+			"cart/cart.go:3 calisthenics/wrap-primitives",
+			"cart/cart.go:6 calisthenics/wrap-primitives",
+			"cart/cart.go:11 calisthenics/first-class-collections",
+		)
+	})
+}
+
+// every renders each violation of an audit of the whole project as "file:line axiom", whatever
+// the axiom.
+func every(t *testing.T, root string, axioms ...string) []string {
+	t.Helper()
+	violations := judge(t, root, ".", axioms...).Violations()
+	rendered := make([]string, 0, len(violations))
+	for _, v := range violations {
+		rel, _ := filepath.Rel(root, v.At.Path)
+		rendered = append(rendered, fmt.Sprintf("%s:%d %s", filepath.ToSlash(rel), v.At.Line, v.Axiom))
+	}
+	return rendered
+}
+
+func TestConduct_ASelectionAddsToTheAxiomsOfTheCharter(t *testing.T) {
+	files := map[string]string{"go.mod": goMod, "cart/cart.go": cartSource}
+	collected := "cart/cart.go:11 calisthenics/first-class-collections"
+
+	t.Run("opt-in axioms stay off until something asks for them", func(t *testing.T) {
+		assertViolations(t, every(t, project(t, files)), collected)
+	})
+
+	t.Run("naming an axiom adds it and takes nothing away", func(t *testing.T) {
+		assertViolations(t, every(t, project(t, files), "calisthenics/max-instance-variables"),
+			collected,
+		)
+		assertViolations(t, every(t, project(t, files), "calisthenics/wrap-primitives"),
+			"cart/cart.go:3 calisthenics/wrap-primitives",
+			"cart/cart.go:6 calisthenics/wrap-primitives",
+			collected,
+		)
+	})
+
+	t.Run("all adds every opt-in axiom", func(t *testing.T) {
+		assertViolations(t, every(t, project(t, files), "all"),
+			"cart/cart.go:3 calisthenics/wrap-primitives",
+			"cart/cart.go:6 calisthenics/wrap-primitives",
+			collected,
+		)
+	})
+
+	t.Run("the charter switches an opt-in axiom on and a default one off; a selection brings it back", func(t *testing.T) {
+		files[".strictly.yaml"] = `axioms:
+  calisthenics/first-class-collections:
+    enabled: false
+  calisthenics/wrap-primitives:
+    enabled: true
+`
+		root := project(t, files)
+		assertViolations(t, every(t, root),
+			"cart/cart.go:3 calisthenics/wrap-primitives",
+			"cart/cart.go:6 calisthenics/wrap-primitives",
+		)
+		assertViolations(t, every(t, root, "calisthenics/first-class-collections"),
+			"cart/cart.go:3 calisthenics/wrap-primitives",
+			"cart/cart.go:6 calisthenics/wrap-primitives",
+			collected,
+		)
 	})
 }
 

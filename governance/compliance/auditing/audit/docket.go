@@ -3,12 +3,18 @@ package audit
 import (
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 
 	"github.com/djurnel/strictly/dialects/golang"
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/branching"
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/encapsulation"
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/indentation"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/naming"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/primitives"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/size"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/state"
 	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
 	"github.com/djurnel/strictly/governance/compliance/auditing/charter"
 	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
@@ -23,6 +29,9 @@ type docket struct {
 	ceiling  indentation.Ceiling
 	policy   branching.Policy
 	custody  collections.Custody
+	fields   state.Limit
+	sizes    size.Limit
+	glossary naming.Glossary
 }
 
 func newDocket(enabled func(string) bool, terms *charter.Charter, custody collections.Custody) docket {
@@ -30,6 +39,9 @@ func newDocket(enabled func(string) bool, terms *charter.Charter, custody collec
 		enabled:  enabled,
 		boundary: terms.Boundary(),
 		ceiling:  terms.Ceiling(),
+		fields:   terms.FieldLimit(),
+		sizes:    terms.SizeLimit(),
+		glossary: terms.Glossary(),
 		policy:   branching.GuardClausesOnly(),
 		custody:  custody,
 	}
@@ -133,12 +145,67 @@ func (d docket) hear(path string) hearing {
 }
 
 func (d docket) judge(source *artifact.Artifact) []verdict.Violation {
-	return append(d.arrows(source), d.branches(source)...)
+	return slices.Concat(d.arrows(source), d.branches(source), d.crowded(source), d.exposed(source), d.abbreviated(source))
+}
+
+func (d docket) crowded(source *artifact.Artifact) []verdict.Violation {
+	if !d.enabled(state.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range state.Detect(d.fields, source) {
+		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (d docket) exposed(source *artifact.Artifact) []verdict.Violation {
+	if !d.enabled(primitives.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range primitives.Detect(source) {
+		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (d docket) abbreviated(source *artifact.Artifact) []verdict.Violation {
+	if !d.enabled(naming.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range naming.Detect(d.glossary, source) {
+		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (d docket) accessors(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
+	if !d.enabled(encapsulation.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range encapsulation.Detect(project, source) {
+		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (d docket) oversized(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
+	if !d.enabled(size.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range size.Detect(d.sizes, project, source) {
+		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
 }
 
 // needsProject reports whether any enabled axiom resolves types beyond the Artifact it judges.
 func (d docket) needsProject() bool {
-	return d.enabled(trust.Axiom) || d.enabled(collections.Axiom)
+	return slices.ContainsFunc([]string{trust.Axiom, collections.Axiom, encapsulation.Axiom, size.Axiom}, d.enabled)
 }
 
 // dedicatedAmong keeps the configured dedicated types only while their axiom is enforced.
@@ -167,6 +234,8 @@ func (d docket) judgeAcross(
 	for _, source := range inspected {
 		violations = append(violations, d.exposures(project, source)...)
 		violations = append(violations, d.misplaced(project, source)...)
+		violations = append(violations, d.accessors(project, source)...)
+		violations = append(violations, d.oversized(project, source)...)
 	}
 	return violations, unread, nil
 }

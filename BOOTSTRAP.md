@@ -47,21 +47,27 @@ A defined collection type such as `type Items []Item` can serve as a dedicated c
 
 Collection declarations are resolved across files and packages within the project, including packages outside the audit target; external libraries are never read. Within a function, the analysis follows local aliases, range variables, indexed elements and the results of functions and methods declared in the project, respecting lexical scope. A field passed as an argument to a function or method of the project is followed through every function it is passed on to: what any of them does to that parameter counts at the call. A function that returns a collection field as it is yields it, so handling the result is handling the field. Package-level variables that hold a collection are judged like fields.
 
-### Other Axioms
+### Opt-in Axioms
 
-Not implemented yet. The decisions already taken:
+The other rules of Object Calisthenics are opt-in: they stay off until the project sets `enabled: true` for them, or the command line names them. Each has its specification in `knowledge/calisthenics/`.
 
-- `calisthenics/max-instance-variables` is opt-in. When enabled, apply its `max_fields` limit (default `2`) universally to inspected types, without exceptions.
-- `calisthenics/wrap-primitives` is opt-in. Detect direct predeclared primitive syntax, including pointers to primitives, but do not resolve primitive aliases. Check exported fields of exported structs and parameters of exported functions and methods, including methods on unexported receiver types. This syntactic rule also flags generic utility parameters.
+| # | Axiom | What it reports | Parameters |
+|---|---|---|---|
+| 3 | `calisthenics/wrap-primitives` | A primitive written directly, also behind a pointer, in an exported field of an exported struct or in a parameter of an exported function or method. Aliases are not resolved. | none |
+| 6 | `calisthenics/no-abbreviations` | A declared name (type, field, function, method, parameter) that is too short or holds a known abbreviation. Receivers and local variables are not judged. | `min_length` (`3`), `allowed`, `forbidden` |
+| 7 | `calisthenics/small-entities` | A type that, with its methods, has more lines than the limit, and a package with more files than the limit. | `max_lines` (`50`), `max_files` (`10`) |
+| 8 | `calisthenics/max-instance-variables` | A struct with more fields than the limit, applied to every inspected struct without exceptions. | `max_fields` (`2`) |
+| 9 | `calisthenics/no-getters-setters` | A method whose whole body returns one field of its receiver or stores one parameter in it, whatever its name. | none |
+
+Rule 5 (one dot per line) is covered by `demeter/train-wreck`.
 
 ### Configuration and Selection
 
 - `.strictly.yaml` lives at the Git repository root. Outside a Git repository, it is looked up in the target directory, or the target file's directory.
-- Without a configuration file, the built-in defaults apply. Configuration is written per axiom, under `axioms.<id>`: `enabled` for every axiom, plus `level` (`default` | `restrictive`) and `dedicated` (list of `<import path>.<TypeName>`) for first-class collections, and `max_depth` (default `1`) for the train wreck and for one level of indentation.
+- Without a configuration file, the built-in defaults apply. Configuration is written per axiom, under `axioms.<id>`: `enabled` for every axiom (default `true`, and `false` for the opt-in axioms), plus `level` (`default` | `restrictive`) and `dedicated` (list of `<import path>.<TypeName>`) for first-class collections, `max_depth` (default `1`) for the train wreck and for one level of indentation, and the parameters of the opt-in axioms listed above.
 - `tests` (bool, default `false`), at the top of the file, makes the audit judge `_test.go` files too. They are left out by default. An external test package (`package cart_test`) is a package of its own: it may declare the same names as the package it tests.
 - Decoding is strict: an unknown key, axiom, parameter or level, and a dedicated type that does not exist, are errors. Nothing is silently replaced by a default.
-- An explicit `--axioms` selection replaces the configured selection and re-enables an explicitly selected axiom that the configuration disables. A category (`calisthenics`) selects every axiom under it. A selection that names no axiom is an error.
-- **Not implemented:** the additive selection originally agreed (explicit `--axioms` adding to the configured selection, and `--axioms=all` including opt-in axioms). It only matters once opt-in axioms exist.
+- An explicit `--axioms` selection adds to the configured one and never takes an axiom away: it switches on an opt-in axiom and brings back one the configuration disables. A category (`calisthenics`) names every axiom under it, and `--axioms=all` names every axiom, the opt-in ones included. A selection that names no axiom is an error.
 
 ### Incomplete Audits
 
@@ -96,6 +102,7 @@ Flags of `check` may come before or after the path.
 ### Known Gaps
 
 - Each specification lists the blind spots of its own axiom.
+- `--diff` judges a changed file whole, not only its changed lines.
 
 ---
 
@@ -104,19 +111,9 @@ Flags of `check` may come before or after the path.
 Done:
 
 - The inspection model carries types, fields, imports, call chains, control blocks, collection handlings and function results; the `Project` resolves types across files and packages.
-- Axioms: `demeter/train-wreck`, `calisthenics/one-level-indentation`, `calisthenics/no-else`, `calisthenics/first-class-collections`.
+- Axioms enabled by default: `demeter/train-wreck`, `calisthenics/one-level-indentation`, `calisthenics/no-else`, `calisthenics/first-class-collections`. Opt-in axioms: `calisthenics/wrap-primitives`, `calisthenics/no-abbreviations`, `calisthenics/small-entities`, `calisthenics/max-instance-variables`, `calisthenics/no-getters-setters`.
 - The knowledge base is embedded and served by `catalog`; a test enforces 1:1 parity between specifications and implemented axioms.
 - `.strictly.yaml`, incomplete audits and the exit codes above.
 - Strictly passes its own audit (`make dogfood`) and golangci-lint (`make lint`: complexity budget, dependency direction between packages, correctness, idiom and doc comments); a `pre-commit` hook runs both.
 
-Remaining Object Calisthenics rules, each needing its specification in `knowledge/calisthenics/` first:
-
-| # | Rule | Notes |
-|---|---|---|
-| 3 | Wrap primitives (`calisthenics/wrap-primitives`) | Decisions above; `Behavior` must learn its parameters |
-| 6 | Don't abbreviate | No decision yet; the least deterministic |
-| 7 | Keep entities small | `TypeSpec.LineCount` exists; function and package sizes do not |
-| 8 | Max instance variables (`calisthenics/max-instance-variables`) | Decisions above; the model already has the fields |
-| 9 | No getters/setters | The dialect does not record method bodies at that level yet |
-
-Rule 5 (one dot per line) is covered by `demeter/train-wreck`.
+All nine rules of Object Calisthenics are covered. Strictly does not hold its own code to the opt-in axioms.

@@ -12,6 +12,10 @@ _Avoid_: Scan, run, check (as a noun)
 A named design principle that Strictly can check, backed by a written specification.
 _Avoid_: Rule, check, linter
 
+**Opt-in Axiom**:
+An **Axiom** that stays off until a project switches it on in its **Charter** or names it for one **Audit**.
+_Avoid_: Optional rule, extra check
+
 **Breach**:
 A single occurrence of code contradicting an **Axiom**, described in that Axiom's own terms.
 _Avoid_: Issue, finding, offense

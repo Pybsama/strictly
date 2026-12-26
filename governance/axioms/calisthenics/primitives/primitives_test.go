@@ -1,0 +1,41 @@
+package primitives_test
+
+import (
+	"testing"
+
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/primitives"
+	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+)
+
+func TestDetect(t *testing.T) {
+	target := &artifact.Artifact{
+		Types: artifact.Types{
+			{Name: "Order", IsExported: true, Fields: artifact.Fields{
+				{Name: "Total", IsExported: true, Primitive: "int"},
+				{Name: "Buyer", IsExported: true},
+				{Name: "note", Primitive: "string"},
+			}},
+			{Name: "ledger", Fields: artifact.Fields{{Name: "Total", IsExported: true, Primitive: "int"}}},
+		},
+		Behaviors: artifact.Behaviors{
+			{Name: "Pay", IsExported: true, Inputs: artifact.Inputs{{Name: "amount", Primitive: "int"}, {Name: "to"}}},
+			{Name: "pay", Inputs: artifact.Inputs{{Name: "amount", Primitive: "int"}}},
+		},
+	}
+	found := primitives.Detect(target)
+	want := []string{
+		"primitive 'int' exposed by field 'Order.Total'; wrap it in a type that names the concept",
+		"primitive 'int' exposed by parameter 'amount' of 'Pay'; wrap it in a type that names the concept",
+	}
+	if len(found) != len(want) {
+		t.Fatalf("got %+v, want %d breaches", found, len(want))
+	}
+	for i, breach := range found {
+		if breach.Guidance() != want[i] {
+			t.Errorf("breach %d: got %q, want %q", i, breach.Guidance(), want[i])
+		}
+	}
+	if primitives.Detect(nil) != nil {
+		t.Error("a nil artifact has no breach")
+	}
+}

@@ -17,6 +17,9 @@ import (
 
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/indentation"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/naming"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/size"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/state"
 	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
 	"github.com/djurnel/strictly/governance/compliance/auditing/catalog"
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
@@ -29,47 +32,99 @@ const FileName = ".strictly.yaml"
 // Charter holds the terms of an audit: which axioms apply and how strictly.
 // The zero Charter is the built-in default.
 type Charter struct {
-	disabled  exemptions
-	level     string
-	dedicated roster
-	depths    limits
-	tests     bool
+	disabled   exemptions
+	enabled    exemptions
+	level      string
+	dedicated  roster
+	numbers    limits
+	vocabulary vocabulary
+	tests      bool
 }
+
+// limits holds the numbers a project set for its axioms, each under the axiom and the name of
+// the parameter.
+type limits map[string]int
+
+func limitKey(axiom, parameter string) string {
+	return axiom + "#" + parameter
+}
+
+// of returns the number set for a parameter of an axiom, or the fallback when the project set none.
+func (l limits) of(axiom, parameter string, fallback int) int {
+	if number, set := l[limitKey(axiom, parameter)]; set {
+		return number
+	}
+	return fallback
+}
+
+// set records the number written for a parameter; one that allows nothing is rejected.
+func (l limits) set(axiom, parameter string, number *int) error {
+	if number == nil {
+		return nil
+	}
+	if *number < 1 {
+		return fmt.Errorf("%s must be at least 1, got %d", parameter, *number)
+	}
+	l[limitKey(axiom, parameter)] = *number
+	return nil
+}
+
+// Names of the numeric parameters.
+const (
+	maxDepth  = "max_depth"
+	maxFields = "max_fields"
+	maxLines  = "max_lines"
+	maxFiles  = "max_files"
+	minLength = "min_length"
+)
 
 // defaultDepth is the depth every axiom with a depth allows when the project sets none.
 const defaultDepth = 1
 
-// limits holds the maximum depth a project set for an axiom.
-type limits map[string]int
-
-// of returns the maximum depth of an axiom: the configured one, or the default.
-func (l limits) of(axiom string) int {
-	if depth, set := l[axiom]; set {
-		return depth
-	}
-	return defaultDepth
-}
-
-// set records the depth written for an axiom; a depth that allows nothing is rejected.
-func (l limits) set(axiom string, depth *int) error {
-	if depth == nil {
-		return nil
-	}
-	if *depth < 1 {
-		return fmt.Errorf("max_depth must be at least 1, got %d", *depth)
-	}
-	l[axiom] = *depth
-	return nil
-}
-
 // Boundary establishes the terms of demeter/train-wreck as the project configured them.
 func (c *Charter) Boundary() trust.Boundary {
-	return trust.Establish(c.depths.of(trust.Axiom), true)
+	return trust.Establish(c.numbers.of(trust.Axiom, maxDepth, defaultDepth), true)
 }
 
 // Ceiling establishes the terms of calisthenics/one-level-indentation as the project configured them.
 func (c *Charter) Ceiling() indentation.Ceiling {
-	return indentation.Enforce(c.depths.of(indentation.Axiom))
+	return indentation.Enforce(c.numbers.of(indentation.Axiom, maxDepth, defaultDepth))
+}
+
+// FieldLimit establishes the terms of calisthenics/max-instance-variables as the project configured them.
+func (c *Charter) FieldLimit() state.Limit {
+	return state.Allow(c.numbers.of(state.Axiom, maxFields, state.DefaultFields))
+}
+
+// SizeLimit establishes the terms of calisthenics/small-entities as the project configured them.
+func (c *Charter) SizeLimit() size.Limit {
+	return size.Allow(
+		c.numbers.of(size.Axiom, maxLines, size.DefaultLines),
+		c.numbers.of(size.Axiom, maxFiles, size.DefaultFiles),
+	)
+}
+
+// Glossary establishes the terms of calisthenics/no-abbreviations as the project configured them.
+func (c *Charter) Glossary() naming.Glossary {
+	return c.vocabulary.glossary(c.numbers.of(naming.Axiom, minLength, naming.DefaultLength))
+}
+
+// vocabulary holds the words a project adds to the allowed and to the forbidden ones.
+type vocabulary struct {
+	allowed   wordList
+	forbidden wordList
+}
+
+func (v vocabulary) glossary(shortest int) naming.Glossary {
+	return naming.Adopt(shortest, v.allowed.words(), v.forbidden.words())
+}
+
+// wordList is a list of words as a project writes it in its configuration.
+type wordList []string
+
+// words returns a copy of the words.
+func (w wordList) words() []string {
+	return slices.Clone(w)
 }
 
 // roster lists the structs with auxiliary fields a project declares as First-Class Collections.
@@ -91,8 +146,12 @@ func (e exemptions) exempt(axiom string) {
 	e[axiom] = true
 }
 
-// Enables reports whether the project keeps an axiom enabled.
+// Enables reports whether an axiom applies to the project: one it did not switch off, and, for
+// an opt-in axiom, one it switched on.
 func (c *Charter) Enables(axiom string) bool {
+	if catalog.IsOptIn(axiom) {
+		return c.enabled[axiom]
+	}
 	return !c.disabled[axiom]
 }
 
@@ -150,6 +209,24 @@ type depthTerms struct {
 	MaxDepth *int  `yaml:"max_depth"`
 }
 
+type fieldTerms struct {
+	Enabled   *bool `yaml:"enabled"`
+	MaxFields *int  `yaml:"max_fields"`
+}
+
+type sizeTerms struct {
+	Enabled  *bool `yaml:"enabled"`
+	MaxLines *int  `yaml:"max_lines"`
+	MaxFiles *int  `yaml:"max_files"`
+}
+
+type namingTerms struct {
+	Enabled   *bool    `yaml:"enabled"`
+	MinLength *int     `yaml:"min_length"`
+	Allowed   wordList `yaml:"allowed"`
+	Forbidden wordList `yaml:"forbidden"`
+}
+
 type collectionTerms struct {
 	Enabled   *bool       `yaml:"enabled"`
 	Level     string      `yaml:"level"`
@@ -180,7 +257,7 @@ func Parse(raw []byte) (Charter, error) {
 
 // charter turns the document into a Charter, reporting every invalid axiom entry at once.
 func (d document) charter() (Charter, error) {
-	terms := Charter{disabled: exemptions{}, depths: limits{}, tests: d.Tests}
+	terms := Charter{disabled: exemptions{}, enabled: exemptions{}, numbers: limits{}, tests: d.Tests}
 	return terms, d.Axioms.adoptedBy(&terms)
 }
 
@@ -208,10 +285,20 @@ func (c *Charter) adopt(axiom string, node yaml.Node) error {
 	if err != nil {
 		return fmt.Errorf("axiom %s: %w", axiom, err)
 	}
-	if enabled != nil && !*enabled {
-		c.disabled.exempt(axiom)
-	}
+	c.choose(axiom, enabled)
 	return nil
+}
+
+// choose records what the project wrote for `enabled`; nothing written leaves the default.
+func (c *Charter) choose(axiom string, enabled *bool) {
+	if enabled == nil {
+		return
+	}
+	if *enabled {
+		c.enabled.exempt(axiom)
+		return
+	}
+	c.disabled.exempt(axiom)
 }
 
 func (c *Charter) adoptTerms(axiom string, raw []byte) (*bool, error) {
@@ -220,6 +307,12 @@ func (c *Charter) adoptTerms(axiom string, raw []byte) (*bool, error) {
 		return c.adoptCollectionTerms(raw)
 	case trust.Axiom, indentation.Axiom:
 		return c.adoptDepthTerms(axiom, raw)
+	case state.Axiom:
+		return c.adoptFieldTerms(raw)
+	case size.Axiom:
+		return c.adoptSizeTerms(raw)
+	case naming.Axiom:
+		return c.adoptNamingTerms(raw)
 	}
 	var terms axiomTerms
 	err := decodeStrictly(raw, &terms)
@@ -231,7 +324,35 @@ func (c *Charter) adoptDepthTerms(axiom string, raw []byte) (*bool, error) {
 	if err := decodeStrictly(raw, &terms); err != nil {
 		return nil, err
 	}
-	return terms.Enabled, c.depths.set(axiom, terms.MaxDepth)
+	return terms.Enabled, c.numbers.set(axiom, maxDepth, terms.MaxDepth)
+}
+
+func (c *Charter) adoptFieldTerms(raw []byte) (*bool, error) {
+	var terms fieldTerms
+	if err := decodeStrictly(raw, &terms); err != nil {
+		return nil, err
+	}
+	return terms.Enabled, c.numbers.set(state.Axiom, maxFields, terms.MaxFields)
+}
+
+func (c *Charter) adoptSizeTerms(raw []byte) (*bool, error) {
+	var terms sizeTerms
+	if err := decodeStrictly(raw, &terms); err != nil {
+		return nil, err
+	}
+	return terms.Enabled, errors.Join(
+		c.numbers.set(size.Axiom, maxLines, terms.MaxLines),
+		c.numbers.set(size.Axiom, maxFiles, terms.MaxFiles),
+	)
+}
+
+func (c *Charter) adoptNamingTerms(raw []byte) (*bool, error) {
+	var terms namingTerms
+	if err := decodeStrictly(raw, &terms); err != nil {
+		return nil, err
+	}
+	c.vocabulary = vocabulary{allowed: terms.Allowed, forbidden: terms.Forbidden}
+	return terms.Enabled, c.numbers.set(naming.Axiom, minLength, terms.MinLength)
 }
 
 func (c *Charter) adoptCollectionTerms(raw []byte) (*bool, error) {

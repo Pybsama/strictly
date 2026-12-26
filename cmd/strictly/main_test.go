@@ -54,7 +54,7 @@ func TestParseCheck(t *testing.T) {
 		{"flags before the path", []string{"--format=agent", "--axioms=demeter", "pkg"}, "pkg [demeter] agent"},
 		{"flags after the path", []string{"pkg", "--format=agent", "--axioms=demeter"}, "pkg [demeter] agent"},
 		{"flags around the path", []string{"-format", "agent", "pkg", "-axioms", "a, b ,,"}, "pkg [a b] agent"},
-		{"all axioms", []string{"--axioms=all"}, ". [] human"},
+		{"all axioms", []string{"--axioms=all"}, ". [all] human"},
 		{"two paths", []string{"a", "b"}, "error: check takes one path"},
 		{"unknown format", []string{"--format=json"}, "error: unknown format"},
 		{"unknown flag", []string{"pkg", "--fromat=agent"}, "error: flag provided but not defined"},

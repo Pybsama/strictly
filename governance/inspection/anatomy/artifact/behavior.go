@@ -21,6 +21,46 @@ type Behavior struct {
 	Forwards        Forwards  // Parâmetros repassados como argumento a outras funções
 	Yields          Access    // Campo ou variável de pacote devolvido como está; zero quando não há
 	Nested          Behaviors
+	IsExported      bool     // Visível fora do pacote
+	Inputs          Inputs   // Parâmetros declarados, na ordem
+	Accessor        Accessor // Preenchido quando o corpo só devolve ou só grava um campo do dono
+	LineCount       int      // Linhas da declaração, da assinatura ao fim do corpo
+	At              Location
+}
+
+// Input é um parâmetro declarado por um Behavior.
+type Input struct {
+	Name      string
+	Primitive string // Nome do primitivo declarado, também atrás de ponteiro; vazio quando não é um
+	At        Location
+}
+
+// Inputs são os parâmetros de um Behavior, na ordem em que foram declarados.
+type Inputs []Input
+
+// All percorre os parâmetros na ordem de declaração.
+func (i Inputs) All() iter.Seq[Input] {
+	return slices.Values(i)
+}
+
+// AccessorKind diz o que um método de acesso faz com o campo.
+type AccessorKind string
+
+// Formas de método de acesso.
+const (
+	AccessorGetter AccessorKind = "GETTER" // O corpo é só `return dono.campo`
+	AccessorSetter AccessorKind = "SETTER" // O corpo é só `dono.campo = parâmetro`
+)
+
+// Accessor descreve um método cujo corpo inteiro é devolver ou gravar um campo do seu dono.
+type Accessor struct {
+	Kind  AccessorKind
+	Field string
+}
+
+// AllInputs percorre os parâmetros declarados por este comportamento.
+func (b Behavior) AllInputs() iter.Seq[Input] {
+	return b.Inputs.All()
 }
 
 // EachChain percorre todas as cadeias de colaboração deste comportamento e seus blocos internos.

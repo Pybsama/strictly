@@ -34,6 +34,7 @@ func Inspect(path string, src []byte) (*artifact.Artifact, error) {
 		Path:        path,
 		Dialect:     "go",
 		Generated:   isGenerated(src[:fset.Position(file.Package).Offset]),
+		Test:        IsTest(filepath.Base(path)),
 		PackageName: file.Name.Name,
 		Imports:     extractImports(file),
 		Types:       types,
@@ -199,6 +200,7 @@ func extractType(fset *token.FileSet, path string, ts *ast.TypeSpec) artifact.Ty
 		Name:       ts.Name.Name,
 		Underlying: referenceOf(ts.Type),
 		IsAlias:    ts.Assign != token.NoPos,
+		IsExported: ts.Name.IsExported(),
 		Parameters: namesOf(ts.TypeParams),
 		Fields:     extractFields(fset, path, ts.Type),
 		Methods:    extractMethods(ts.Type),
@@ -263,6 +265,7 @@ func fieldsDeclaredBy(fset *token.FileSet, path string, f *ast.Field) []artifact
 		TypeName:     typeName,
 		Type:         ref,
 		IsPrimitive:  isPrim,
+		Primitive:    primitiveNamed(f.Type),
 		IsCollection: ref.Shape == artifact.ShapeCollection,
 	}
 	if len(f.Names) == 0 {
@@ -276,6 +279,7 @@ func fieldsDeclaredBy(fset *token.FileSet, path string, f *ast.Field) []artifact
 	for _, name := range f.Names {
 		pos := fset.Position(name.Pos())
 		spec.Name = name.Name
+		spec.IsExported = name.IsExported()
 		spec.At = artifact.Location{Path: path, Line: pos.Line, Column: pos.Column}
 		fields = append(fields, spec)
 	}
@@ -421,6 +425,47 @@ func classifyFieldType(expr ast.Expr) (typeName string, isPrimitive bool) {
 	}
 }
 
+// primitiveNamed names the predeclared primitive a type expression writes directly, also behind
+// pointers (*int => int). A slice, a map, a named type or a variadic parameter writes none.
+func primitiveNamed(declared ast.Expr) string {
+	name, isName := pointed(declared).(*ast.Ident)
+	if !isName || !isGoPrimitive(name.Name) {
+		return ""
+	}
+	return name.Name
+}
+
+// inputsOf lists the parameters a function declares; an unnamed parameter keeps an empty name.
+func inputsOf(fset *token.FileSet, path string, list *ast.FieldList) artifact.Inputs {
+	if list == nil {
+		return nil
+	}
+	var inputs artifact.Inputs
+	for _, declared := range list.List {
+		inputs = append(inputs, inputsDeclaredBy(fset, path, declared)...)
+	}
+	return inputs
+}
+
+// inputsDeclaredBy expands one parameter declaration (a, b T) into one Input per name.
+func inputsDeclaredBy(fset *token.FileSet, path string, declared *ast.Field) artifact.Inputs {
+	primitive := primitiveNamed(declared.Type)
+	if len(declared.Names) == 0 {
+		at := fset.Position(declared.Pos())
+		return artifact.Inputs{{Primitive: primitive, At: artifact.Location{Path: path, Line: at.Line, Column: at.Column}}}
+	}
+	inputs := make(artifact.Inputs, 0, len(declared.Names))
+	for _, name := range declared.Names {
+		at := fset.Position(name.Pos())
+		inputs = append(inputs, artifact.Input{
+			Name:      name.Name,
+			Primitive: primitive,
+			At:        artifact.Location{Path: path, Line: at.Line, Column: at.Column},
+		})
+	}
+	return inputs
+}
+
 func isGoPrimitive(name string) bool {
 	switch name {
 	case "string", "bool", "byte", "rune",
@@ -434,8 +479,14 @@ func isGoPrimitive(name string) bool {
 }
 
 func extractBehavior(fset *token.FileSet, path string, fn *ast.FuncDecl) artifact.Behavior {
+	start, end := fset.Position(fn.Pos()), fset.Position(fn.End())
 	b := artifact.Behavior{
-		Name: fn.Name.Name,
+		Name:       fn.Name.Name,
+		IsExported: fn.Name.IsExported(),
+		Inputs:     inputsOf(fset, path, fn.Type.Params),
+		Accessor:   accessorOf(fn),
+		LineCount:  end.Line - start.Line + 1,
+		At:         artifact.Location{Path: path, Line: start.Line, Column: start.Column},
 	}
 
 	if fn.Recv != nil && len(fn.Recv.List) > 0 {

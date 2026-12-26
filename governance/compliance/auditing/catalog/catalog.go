@@ -31,6 +31,19 @@ func Knows(axiomID string) bool {
 	return err == nil
 }
 
+// optInMarker is the frontmatter line of a specification whose axiom a project must switch on.
+const optInMarker = "\ndefault_enabled: false\n"
+
+// IsOptIn reports whether an axiom stays off until a project enables it.
+func IsOptIn(axiomID string) bool {
+	doc, err := fs.ReadFile(knowledge.Specs, axiomID+specSuffix)
+	if err != nil {
+		return false
+	}
+	frontmatter, _, _ := strings.Cut(strings.TrimPrefix(string(doc), "---"), "\n---")
+	return strings.Contains(frontmatter+"\n", optInMarker)
+}
+
 // Explain returns the written specification of an axiom.
 func Explain(axiomID string) (string, error) {
 	doc, err := fs.ReadFile(knowledge.Specs, axiomID+specSuffix)

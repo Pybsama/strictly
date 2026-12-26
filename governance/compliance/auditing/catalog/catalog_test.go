@@ -7,13 +7,21 @@ import (
 
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/branching"
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/encapsulation"
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/indentation"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/naming"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/primitives"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/size"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/state"
 	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
 	"github.com/djurnel/strictly/governance/compliance/auditing/catalog"
 )
 
 func TestCatalog_MatchesImplementedAxioms(t *testing.T) {
-	implemented := []string{branching.Axiom, collections.Axiom, indentation.Axiom, trust.Axiom}
+	implemented := []string{
+		branching.Axiom, collections.Axiom, encapsulation.Axiom, indentation.Axiom, naming.Axiom,
+		primitives.Axiom, size.Axiom, state.Axiom, trust.Axiom,
+	}
 	slices.Sort(implemented)
 
 	available := catalog.AvailableAxioms()
@@ -43,5 +51,18 @@ func TestCatalog_RejectsUnknownAxiom(t *testing.T) {
 	}
 	if catalog.Knows("../go") || catalog.Knows("") {
 		t.Error("only axiom ids may be known")
+	}
+}
+
+func TestCatalog_KnowsWhichAxiomsAreOptIn(t *testing.T) {
+	for _, id := range []string{encapsulation.Axiom, naming.Axiom, primitives.Axiom, size.Axiom, state.Axiom} {
+		if !catalog.IsOptIn(id) {
+			t.Errorf("expected %s to be opt-in", id)
+		}
+	}
+	for _, id := range []string{branching.Axiom, collections.Axiom, indentation.Axiom, trust.Axiom, "calisthenics/does-not-exist"} {
+		if catalog.IsOptIn(id) {
+			t.Errorf("expected %s to be enabled by default", id)
+		}
 	}
 }

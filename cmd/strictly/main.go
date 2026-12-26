@@ -33,8 +33,10 @@ const usage = `strictly — Deterministic architectural & design guardrail for A
 Usage:
   strictly check [path] [--axioms=all|id1,id2] [--format=human|agent] [--diff]
 
-  --diff  judge only the files that changed since the last commit: modified,
-          staged or not yet tracked (needs Git)
+  --axioms  add axioms to the ones the configuration enables, by id or by
+            category; all adds every axiom, the opt-in ones included
+  --diff    judge only the files that changed since the last commit: modified,
+            staged or not yet tracked (needs Git)
   strictly explain <axiom-id>
   strictly axioms
 
@@ -78,7 +80,7 @@ type request struct {
 func parseCheck(args []string) (request, error) {
 	flags := flag.NewFlagSet("check", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	axioms := flags.String("axioms", "all", "Comma-separated list of axioms to enforce (e.g., demeter/train-wreck)")
+	axioms := flags.String("axioms", "", "Comma-separated list of axioms to add to the configured ones, or all")
 	format := flags.String("format", formatHuman, "Output format: human | agent")
 
 	diff := flags.Bool("diff", false, "Judge only the files that changed since the last commit")
@@ -223,7 +225,7 @@ func omittedNote(v verdict.Verdict) string {
 }
 
 func parseAxiomFilter(raw string) []string {
-	if raw == "" || raw == "all" {
+	if raw == "" {
 		return nil
 	}
 	parts := strings.Split(raw, ",")

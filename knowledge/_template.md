@@ -2,6 +2,7 @@
 id: <category>/<rule-name>
 category: <category>
 default_severity: warning # error | warning | info
+# default_enabled: false # only for an opt-in axiom; remove the line otherwise
 ir_requirements:
   - <Required artifact struct/field, e.g., Chain, Block, TypeSpec>
 references:
@@ -29,7 +30,7 @@ Also list the known blind spots: code the rule cannot judge because of how it an
 
 ## 4. Configuration Parameters
 List configurable thresholds exposed in `.strictly.yaml`, under `axioms.<id>`. List only parameters the audit actually reads:
-- `enabled` (bool, default: `true`)
+- `enabled` (bool, default: `true`; `false` for an opt-in axiom)
 - `<param_name>` (<type>, default: `<value>`): Description.
 
 ## 5. Refactoring Guide (For AI Agents & Developers)

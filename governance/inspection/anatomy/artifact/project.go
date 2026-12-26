@@ -369,6 +369,7 @@ type Project struct {
 	deeds        deeds
 	variables    variables
 	behaved      behaved
+	census       census
 }
 
 // Assemble reúne as declarações de tipo de todos os Artifacts em um Project.
@@ -380,6 +381,7 @@ func Assemble(artifacts []*Artifact) *Project {
 		deeds:        deeds{},
 		variables:    variables{},
 		behaved:      behaved{},
+		census:       census{},
 	}
 	for _, source := range artifacts {
 		project.admit(source)
@@ -396,6 +398,7 @@ func (p *Project) admit(source *Artifact) {
 	p.deeds.record(source)
 	p.variables.record(source)
 	p.behaved.record(source)
+	p.census.record(source)
 	for spec := range source.AllTypes() {
 		p.declarations.record(source, spec)
 	}

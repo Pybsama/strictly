@@ -13,6 +13,8 @@ type FieldSpec struct {
 	TypeName     string
 	Type         Reference // Forma estrutural do tipo declarado do campo
 	IsPrimitive  bool      // int, string, float64, bool, etc.
+	Primitive    string    // Nome do primitivo declarado, também atrás de ponteiro (*int => int); vazio quando não é um
+	IsExported   bool      // Visível fora do pacote
 	IsCollection bool      // slice, array, map (ou ponteiro para um deles); bytes e runes crus não contam
 	IsEmbedded   bool      // Campo embutido (sem nome próprio)
 	At           Location
@@ -55,11 +57,17 @@ type TypeSpec struct {
 	Name       string
 	Underlying Reference  // Forma do tipo subjacente (STRUCT, COLLECTION, NAMED ou OPAQUE)
 	IsAlias    bool       // true para alias transparente (ex: type Items = []Item)
+	IsExported bool       // Visível fora do pacote
 	Parameters Parameters // Parâmetros de tipo de um tipo genérico (type Stack[T any])
 	Fields     Fields
 	Methods    Methods // Métodos declarados por uma interface
 	LineCount  int
 	At         Location
+}
+
+// FieldCount devolve quantos campos o tipo declara, embutidos incluídos.
+func (t TypeSpec) FieldCount() int {
+	return len(t.Fields)
 }
 
 // EmbedsAny informa se algum campo embutido do tipo satisfaz a condição.
@@ -165,6 +173,7 @@ type Artifact struct {
 	Package     string // Identidade do pacote dentro do Project (ex: caminho de importação)
 	PackageName string // Nome declarado do pacote
 	Generated   bool   // Escrito por um programa, não por alguém do projeto
+	Test        bool   // Arquivo de teste
 	Imports     Imports
 	Types       Types
 	Variables   Variables

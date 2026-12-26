@@ -34,7 +34,7 @@ func (s Scope) files(covered coverage) ([]string, error) {
 
 // Conduct walks the target scope (file, directory, or repository) and issues a Verdict.
 // The Charter found for the target decides which axioms apply and how strictly;
-// an explicit axiom selection in the Scope takes precedence over it.
+// an explicit axiom selection in the Scope adds to it.
 //
 // A file that cannot be read or parsed does not stop the audit: it is reported as an Omission,
 // and the Verdict is not an approval.
@@ -163,16 +163,19 @@ func isOutOfScope(directory string) bool {
 	return strings.HasPrefix(directory, ".") || strings.HasPrefix(directory, "_")
 }
 
-// Selection is an explicit choice of axioms, each named by its id or by a whole category
-// (e.g. calisthenics). An empty Selection is no choice: the Charter decides.
+// Selection is an explicit choice of axioms to add to the ones the Charter enables, each named
+// by its id, by a whole category (e.g. calisthenics) or all at once (all).
 type Selection []string
 
-// recognize rejects a selection that names no axiom. A mistyped id would otherwise select
-// nothing, and an audit that enforces nothing approves everything.
+// everything is the selection that names every axiom, the opt-in ones included.
+const everything = "all"
+
+// recognize rejects a selection that names no axiom. A mistyped id would otherwise add nothing,
+// and the audit would run without the axiom its reader asked for.
 func (s Selection) recognize() error {
 	known := catalog.AvailableAxioms()
 	unknown := slices.IndexFunc(s, func(selected string) bool {
-		return !slices.Contains(known, selected) && !isCategory(selected)
+		return selected != everything && !slices.Contains(known, selected) && !isCategory(selected)
 	})
 	if unknown < 0 {
 		return nil
@@ -187,10 +190,11 @@ func isCategory(selected string) bool {
 	})
 }
 
-// selects reports whether the Selection names an axiom, by its id or by its category.
+// selects reports whether the Selection names an axiom: by its id, by its category, or by
+// naming every axiom.
 func (s Selection) selects(axiom string) bool {
 	category, _, _ := strings.Cut(axiom, "/")
-	return slices.Contains(s, axiom) || slices.Contains(s, category)
+	return slices.Contains(s, axiom) || slices.Contains(s, category) || slices.Contains(s, everything)
 }
 
 // recognize rejects a Scope whose explicit selection names no axiom.
@@ -198,13 +202,12 @@ func (s Scope) recognize() error {
 	return s.EnabledAxioms.recognize()
 }
 
-// enforcing decides which axioms an audit enforces: the explicit choice when there is one,
-// otherwise whatever the Charter keeps enabled.
+// enforcing decides which axioms an audit enforces: the ones the Charter enables, plus the ones
+// the explicit selection adds. A selection never takes an axiom away.
 func (s Scope) enforcing(terms *charter.Charter) func(string) bool {
-	if len(s.EnabledAxioms) > 0 {
-		return s.EnabledAxioms.selects
+	return func(axiom string) bool {
+		return s.EnabledAxioms.selects(axiom) || terms.Enables(axiom)
 	}
-	return terms.Enables
 }
 
 func byLocation(a, b verdict.Violation) int {
