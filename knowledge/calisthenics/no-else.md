@@ -21,7 +21,7 @@ references:
 1. Traverse all `ControlBlock` nodes inside each `artifact.Behavior`.
 2. **Violation Condition:** Whenever a conditional node has a non-nil `ElseBranch`, `else if` included, report a violation where the branch after the `else` keyword starts.
 3. **`else if` chains:** every `else` of a chain is a violation of its own. `if a {} else if b {} else {}` reports two.
-4. **Where conditionals are looked for:** everywhere in the behavior, including the clauses of a `switch` or `select`, bare blocks, labeled statements and the bodies of function literals (closures).
+4. **Where conditionals are looked for:** everywhere in the behavior, including the clauses of a `switch` or `select`, bare blocks, labeled statements and the bodies of function literals (closures). The initializer of a package-level variable (`var handle = func() { ... }`, a table of handlers) is a `Behavior` named after the variable, so the literals written there are inspected too.
 
 ## 3. Configuration Parameters
 Configured in `.strictly.yaml` under `axioms`:

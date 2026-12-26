@@ -53,9 +53,10 @@ The **Law of Demeter (LoD)**, famously summarized as **"Don't talk to strangers"
 4. **Project boundary:** counting stops at the first Hop whose Asked type is an Outside type. That Hop and every Hop after it do not count, call or read: `resp.Request.URL.Query().Get("id")` is `0` deep. The Hops that lead to the Outside type are asked of the Project and still count: `o.customer.query.Where(...).Limit(1)` is `2` deep when `query` is a builder of an external library.
 5. **Direct Owned Field Normalization:** if `Chain.Initiator` is the behavior's own receiver and the first Hop is a direct field owned by `Behavior.OwnerType` (e.g., `c.wallet.Deduct()`), that Hop does not count. The fields of `Behavior.OwnerType` are resolved through the `Project`, within the Artifact's own package: in languages such as Go a type and its methods may be declared in different files.
 6. **Fluent Interface Exclusion:** if every Hop before the last one is a method that returns the type of its own receiver, the depth is `0`: the caller keeps talking to the same immediate friend. Fluent methods are resolved by name through the `Project`: the ones declared in the Artifact's own package, in any file, and the ones declared in the Project packages it imports.
-7. **Violation Condition:** if the depth is greater than `1`, emit a violation at `Chain.At`.
+7. **Violation Condition:** if the depth is greater than `max_depth` (default `1`), emit a violation at `Chain.At`.
 
 ### 2.3 Where chains are found
+- **In every behavior**, functions, methods and the initializers of package-level variables (`var handle = func() { ... }`, `var total = order.Customer().Wallet().Balance()`), which are behaviors named after the variable.
 - **Everywhere in the behavior**, including the arguments of another call (`log.Print(customer.GetWallet().GetBalance())`), the target of an assignment (`order.customer.address.city = c`) and the bodies of function literals (closures).
 - **A chain starts** at the name its first Hop is taken from. Slicing, dereferencing, parentheses and type assertions are transparent, and indexing stands for an element: `orders[0].Customer().Wallet()` starts at `orders` and is two Hops deep. A chain that starts at the result of a function (`load().Customer().Wallet()`) starts at that function, one that starts at a composite literal (`Cart{}.Items().First()`) starts at its type, and one that starts at a called function literal starts at `func`.
 - **The type of the Initiator** is inferred syntactically within one function, as in `calisthenics/first-class-collections`: the receiver, parameters, named results, `var x T`, `x := T{}`, `x := load()`, the variable of a `range`, simple local aliases and package-level variables.
@@ -82,11 +83,13 @@ Configured in `.strictly.yaml` under `axioms`:
 axioms:
   demeter/train-wreck:
     enabled: true
+    max_depth: 1
 ```
 
 - `enabled` (bool, default: `true`)
+- `max_depth` (int, default: `1`): how many strangers a chain may cross. A value below `1` is rejected.
 
-The maximum depth is fixed at `1` and the Fluent Interface Exclusion is always applied. They are not read from the configuration yet, and a key the audit does not know is rejected.
+The Fluent Interface Exclusion is always applied; it is not read from the configuration, and a key the audit does not know is rejected.
 
 ## 5. Language-Agnostic Fixtures & Refactoring Guide
 Apply **"Tell, Don't Ask"** or **"Hide Delegate"**: never ask a collaborator for its internal possessions; tell the collaborator what outcome you need.

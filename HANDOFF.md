@@ -52,8 +52,8 @@ Other agents can pick up any of the following isolated workstreams without merge
 - **Also today:** the dependency rules of Workstream B are enforced on Strictly's own code by `depguard` in `.golangci.yml`.
 
 ### Workstream D: Thresholds & Git Diff Filtering (`.strictly.yaml` + `--diff`)
-- **Goal:** Read the maximum depth of chains and of nesting from `.strictly.yaml`, and run `strictly check --diff` to audit only modified/staged files in AI agent pre-commit loops.
-- **Done already:** discovery and strict decoding of `.strictly.yaml`, `enabled` per axiom, and the level and dedicated types of first-class collections.
+- **Done:** discovery and strict decoding of `.strictly.yaml`, `enabled` per axiom, the level and dedicated types of first-class collections, `max_depth` for chains and for nesting, `tests` to judge test files, and `strictly check --diff` to audit only the files that changed since the last commit.
+- **Left:** `--diff` judges a changed file whole; narrowing the report to the changed lines is not implemented.
 
 ### Workstream E: Remaining Object Calisthenics Rules
 - **Goal:** Rules 3, 6, 7, 8 and 9. `BOOTSTRAP.md`, section 4, lists what each one needs; rule 8 is the cheapest.

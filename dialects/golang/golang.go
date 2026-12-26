@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
@@ -31,12 +32,22 @@ func Inspect(path string, src []byte) (*artifact.Artifact, error) {
 	return &artifact.Artifact{
 		Path:        path,
 		Dialect:     "go",
+		Generated:   isGenerated(src[:fset.Position(file.Package).Offset]),
 		PackageName: file.Name.Name,
 		Imports:     extractImports(file),
 		Types:       types,
 		Variables:   scope.variables,
 		Behaviors:   behaviors,
 	}, nil
+}
+
+// generatedMarker is the line the Go tools agree on to mark a file as written by a program
+// (https://go.dev/s/generatedcode).
+var generatedMarker = regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.\r?$`)
+
+// isGenerated reports whether the text before the package clause carries the marker.
+func isGenerated(preamble []byte) bool {
+	return generatedMarker.Match(preamble)
 }
 
 // typesDeclaredBy returns the types of a type declaration, and nothing for any other declaration.
@@ -48,7 +59,8 @@ func typesDeclaredBy(fset *token.FileSet, path string, decl ast.Decl) artifact.T
 	return extractTypes(fset, path, gen)
 }
 
-// behaviorsDeclaredBy returns the behavior of a function declaration, and nothing for any other declaration.
+// behaviorsDeclaredBy returns the behavior of a function declaration and the behaviors written
+// in the initializers of package-level variables, and nothing for any other declaration.
 func behaviorsDeclaredBy(
 	fset *token.FileSet,
 	path string,
@@ -56,6 +68,9 @@ func behaviorsDeclaredBy(
 	importedPkgs map[string]bool,
 	scope scope,
 ) artifact.Behaviors {
+	if gen, ok := decl.(*ast.GenDecl); ok {
+		return initializing{fset: fset, path: path, packages: importedPkgs, scope: scope}.behaviorsOf(gen)
+	}
 	fn, ok := decl.(*ast.FuncDecl)
 	if !ok {
 		return nil
@@ -66,6 +81,56 @@ func behaviorsDeclaredBy(
 	behavior.Forwards, behavior.Yields = seen.forwards, seen.yields
 	if fn.Body != nil {
 		behavior.Chains = chainsIn(fset, path, fn.Body, importedPkgs, seen.origins)
+	}
+	return artifact.Behaviors{behavior}
+}
+
+// initializing reads the code written where package-level variables are initialized: the
+// function literals and the chains of `var handle = func() { ... }` or of a table of handlers.
+// That code runs like any function body, so it is a Behavior named after the variable.
+type initializing struct {
+	fset     *token.FileSet
+	path     string
+	packages map[string]bool
+	scope    scope
+}
+
+// behaviorsOf returns one Behavior for each variable of the declaration whose initializer does something.
+func (i initializing) behaviorsOf(gen *ast.GenDecl) artifact.Behaviors {
+	if gen.Tok != token.VAR {
+		return nil
+	}
+	var behaviors artifact.Behaviors
+	for _, spec := range gen.Specs {
+		behaviors = append(behaviors, i.behaviorOf(spec.(*ast.ValueSpec))...)
+	}
+	return behaviors
+}
+
+// behaviorOf returns the Behavior of one initializer, or nothing when it holds no control block,
+// no chain and no handling of a collection.
+func (i initializing) behaviorOf(spec *ast.ValueSpec) artifact.Behaviors {
+	if len(spec.Values) == 0 {
+		return nil
+	}
+	written := make([]ast.Node, 0, len(spec.Values))
+	for _, value := range spec.Values {
+		written = append(written, value)
+	}
+	seen := i.scope.witnessing(i.fset, i.path, nil, written...)
+	var chains artifact.Chains
+	for _, value := range written {
+		chains = append(chains, chainsIn(i.fset, i.path, value, i.packages, seen.origins)...)
+	}
+	behavior := artifact.Behavior{
+		Name:      spec.Names[0].Name,
+		Blocks:    blocksIn(i.fset, i.path, written...),
+		Chains:    chains,
+		Handlings: seen.handlings,
+		Handovers: seen.handovers,
+	}
+	if behavior.IsIdle() {
+		return nil
 	}
 	return artifact.Behaviors{behavior}
 }

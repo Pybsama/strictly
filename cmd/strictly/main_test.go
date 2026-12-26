@@ -136,6 +136,8 @@ func TestRun_Check(t *testing.T) {
 			{"check", approved, rejected},
 			{"check", approved, "--axioms=nonsense"},
 			{"check", filepath.Join(approved, "missing")},
+			{"check", approved, "--diff"},
+			{"check", workspace(t, map[string]string{"docs/README.md": "# no code\n"})},
 			{"unknown"},
 			{},
 		} {

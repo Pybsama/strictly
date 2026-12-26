@@ -47,7 +47,7 @@ One source file in the normalized form **Axioms** judge, free of the syntax of i
 _Avoid_: File, AST, IR, module
 
 **Behavior**:
-A function or method of an **Artifact**.
+A function or method of an **Artifact**, or the code that initializes one of its package-level variables.
 _Avoid_: Function, routine
 
 **Chain**:

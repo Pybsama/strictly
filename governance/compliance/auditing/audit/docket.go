@@ -10,6 +10,7 @@ import (
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/indentation"
 	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
+	"github.com/djurnel/strictly/governance/compliance/auditing/charter"
 	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 )
@@ -24,11 +25,11 @@ type docket struct {
 	custody  collections.Custody
 }
 
-func newDocket(enabled func(string) bool, custody collections.Custody) docket {
+func newDocket(enabled func(string) bool, terms *charter.Charter, custody collections.Custody) docket {
 	return docket{
 		enabled:  enabled,
-		boundary: trust.Establish(1, true),
-		ceiling:  indentation.Enforce(1),
+		boundary: terms.Boundary(),
+		ceiling:  terms.Ceiling(),
 		policy:   branching.GuardClausesOnly(),
 		custody:  custody,
 	}
@@ -65,6 +66,12 @@ func (h hearings) sources() []*artifact.Artifact {
 		inspected = held.joining(inspected)
 	}
 	return inspected
+}
+
+// judgedNothing reports whether no file was inspected and none was left out for a failure:
+// every file found was written by a program.
+func (h hearings) judgedNothing() bool {
+	return len(h.sources()) == 0 && len(h.omissions()) == 0
 }
 
 func (h hearings) violations() []verdict.Violation {
@@ -108,6 +115,8 @@ func (d docket) drain(pending <-chan int, files []string, held hearings) {
 	}
 }
 
+// hear inspects and judges one file. A generated file is not judged and is not an Omission:
+// nobody in the project wrote it. Its types are still read when the Project is assembled.
 func (d docket) hear(path string) hearing {
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -116,6 +125,9 @@ func (d docket) hear(path string) hearing {
 	source, err := golang.Inspect(path, src)
 	if err != nil {
 		return unheard(path, err)
+	}
+	if source.Generated {
+		return hearing{}
 	}
 	return hearing{source: source, violations: d.judge(source)}
 }
@@ -142,11 +154,12 @@ func (d docket) dedicatedAmong(configured []artifact.Identity) []artifact.Identi
 func (d docket) judgeAcross(
 	inspected []*artifact.Artifact,
 	dedicated []artifact.Identity,
+	covered coverage,
 ) ([]verdict.Violation, []verdict.Omission, error) {
 	if !d.needsProject() {
 		return nil, nil, nil
 	}
-	project, unread, err := assembleProject(inspected, d.dedicatedAmong(dedicated))
+	project, unread, err := assembleProject(inspected, d.dedicatedAmong(dedicated), covered)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -43,6 +43,12 @@ func (b Behavior) AllHandovers() iter.Seq[Handover] {
 	return b.Handovers.All()
 }
 
+// IsIdle informa se o comportamento não tem bloco de controle, cadeia nem manipulação ou entrega
+// de coleção: nada que um axioma possa julgar.
+func (b Behavior) IsIdle() bool {
+	return len(b.Blocks)+len(b.Chains)+len(b.Handlings)+len(b.Handovers) == 0
+}
+
 // ReturnsTraceable informa se o primeiro valor devolvido leva a algum tipo declarado.
 func (b Behavior) ReturnsTraceable() bool {
 	return b.Result.IsTraceable()

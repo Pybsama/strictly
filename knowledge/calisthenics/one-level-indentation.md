@@ -29,15 +29,13 @@ references:
 - **A function literal (closure)** does not open a level and does not reset the count: its body continues at the depth where the literal is written. An `if` inside a closure passed to a call inside a `for` is at depth `2`. This holds wherever the literal appears: an argument, an assignment, a `return`, a `go` or a `defer`.
 - **A bare block (`{ ... }`) and a labeled statement** are transparent: they neither open a level nor hide what is inside them.
 - **The header of a statement** (the init, condition or range expression) belongs to the level of the statement itself, not to its body.
-
-Known blind spot: a function literal assigned to a package-level variable (`var handle = func() { ... }`) is not a `Behavior` and is not inspected.
+- **The initializer of a package-level variable (`var handle = func() { ... }`, a table of handlers)** is a `Behavior` named after the variable: a function literal written there starts at depth `0`, like the body of a function.
 
 ## 3. Configuration Parameters
 Configured in `.strictly.yaml` under `axioms`:
 
 - `enabled` (bool, default: `true`)
-
-`max_depth` is fixed at `1`; it is not read from the configuration yet.
+- `max_depth` (int, default: `1`): the deepest level a block may sit at. A value below `1` is rejected.
 
 ## 4. Refactoring Guide (For AI Agents & Developers)
 Apply **Extract Method** (Composing Methods): give each nested loop or conditional block a descriptive name that reveals *what* it does rather than *how* it iterates.

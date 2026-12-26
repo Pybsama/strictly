@@ -196,6 +196,13 @@ func (s scope) observe(fset *token.FileSet, path string, fn *ast.FuncDecl) obser
 	if fn.Body == nil {
 		return observed{}
 	}
+	return s.witnessing(fset, path, fn, fn.Body)
+}
+
+// witnessing reports every collection-style operation written under the nodes. The function
+// that declares them gives its receiver, parameters and results; the initializer of a
+// package-level variable has none.
+func (s scope) witnessing(fset *token.FileSet, path string, fn *ast.FuncDecl, nodes ...ast.Node) observed {
 	w := &witness{
 		fset: fset, path: path,
 		known:    scopes{s.globals.clone(), frame{}},
@@ -203,10 +210,10 @@ func (s scope) observe(fset *token.FileSet, path string, fn *ast.FuncDecl) obser
 		toolkits: s.toolkits,
 		origins:  origins{},
 	}
-	w.admitFields(fn.Recv)
-	w.admitParameters(fn.Type.Params)
-	w.admitFields(fn.Type.Results)
-	ast.Inspect(fn.Body, w.visit)
+	w.admitSignature(fn)
+	for _, node := range nodes {
+		ast.Inspect(node, w.visit)
+	}
 	return observed{
 		handlings: artifact.Handlings(w.handlings),
 		intakes:   artifact.Intakes(w.intakes),
@@ -215,6 +222,16 @@ func (s scope) observe(fset *token.FileSet, path string, fn *ast.FuncDecl) obser
 		yields:    w.yields,
 		origins:   w.origins,
 	}
+}
+
+// admitSignature declares what a function declaration brings into scope.
+func (w *witness) admitSignature(fn *ast.FuncDecl) {
+	if fn == nil {
+		return
+	}
+	w.admitFields(fn.Recv)
+	w.admitParameters(fn.Type.Params)
+	w.admitFields(fn.Type.Results)
 }
 
 // witness walks one function body in source order, following simple aliases,

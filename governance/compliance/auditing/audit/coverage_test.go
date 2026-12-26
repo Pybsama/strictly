@@ -571,3 +571,96 @@ func TestConduct_TrainWreckJudgesOnlyWhatIsAskedOfTheProject(t *testing.T) {
 		"app/app.go:57 don't hand your wallet to strangers: 'o.customer.query.Where.Limit' reaches 2 hops deep",
 	)
 }
+
+func TestConduct_JudgesTheInitializersOfPackageVariables(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+type Wallet struct{ coins []int }
+
+func (w *Wallet) Pocket() *Wallet { return w }
+
+type Cart struct {
+	owner  string
+	items  []int
+	wallet *Wallet
+}
+
+func (c *Cart) Wallet() *Wallet { return c.wallet }
+
+var limit = 10
+
+var handle = func(c *Cart) int {
+	for range c.items {
+		if c.owner == "" {
+			return 0
+		} else {
+			return 1
+		}
+	}
+	return len(c.Wallet().Pocket().coins)
+}
+
+var routes = map[string]func(*Cart){
+	"add": func(c *Cart) { c.items = append(c.items, limit) },
+}
+`,
+	})
+	assertViolations(t, found(t, root, "app"),
+		"app/app.go:18 calisthenics/first-class-collections",
+		"app/app.go:19 calisthenics/one-level-indentation",
+		"app/app.go:21 calisthenics/no-else",
+		"app/app.go:25 demeter/train-wreck",
+		"app/app.go:29 calisthenics/first-class-collections",
+	)
+}
+
+func TestConduct_ReadsTheMaximumDepthsFromTheCharter(t *testing.T) {
+	files := map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+type Purse struct{ coins int }
+
+func (p *Purse) Count() int { return p.coins }
+
+type Pocket struct{ purse *Purse }
+
+func (p *Pocket) Purse() *Purse { return p.purse }
+
+type Wallet struct{ pocket *Pocket }
+
+func (w *Wallet) Pocket() *Pocket { return w.pocket }
+
+func Deep(w *Wallet, xs []int) int {
+	for range xs {
+		if w == nil {
+			for range xs {
+			}
+		}
+	}
+	_ = w.Pocket().Purse()
+	return w.Pocket().Purse().Count() + w.Pocket().Purse().coins
+}
+`,
+	}
+	assertViolations(t, found(t, project(t, files), "app"),
+		"app/app.go:17 calisthenics/one-level-indentation",
+		"app/app.go:22 demeter/train-wreck",
+		"app/app.go:23 demeter/train-wreck",
+		"app/app.go:23 demeter/train-wreck",
+	)
+
+	files[".strictly.yaml"] = `axioms:
+  demeter/train-wreck:
+    max_depth: 2
+  calisthenics/one-level-indentation:
+    max_depth: 2
+`
+	assertViolations(t, found(t, project(t, files), "."),
+		"app/app.go:18 calisthenics/one-level-indentation",
+		"app/app.go:23 demeter/train-wreck",
+		"app/app.go:23 demeter/train-wreck",
+	)
+}

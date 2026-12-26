@@ -16,6 +16,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/djurnel/strictly/governance/axioms/calisthenics/indentation"
+	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
 	"github.com/djurnel/strictly/governance/compliance/auditing/catalog"
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 )
@@ -30,6 +32,44 @@ type Charter struct {
 	disabled  exemptions
 	level     string
 	dedicated roster
+	depths    limits
+	tests     bool
+}
+
+// defaultDepth is the depth every axiom with a depth allows when the project sets none.
+const defaultDepth = 1
+
+// limits holds the maximum depth a project set for an axiom.
+type limits map[string]int
+
+// of returns the maximum depth of an axiom: the configured one, or the default.
+func (l limits) of(axiom string) int {
+	if depth, set := l[axiom]; set {
+		return depth
+	}
+	return defaultDepth
+}
+
+// set records the depth written for an axiom; a depth that allows nothing is rejected.
+func (l limits) set(axiom string, depth *int) error {
+	if depth == nil {
+		return nil
+	}
+	if *depth < 1 {
+		return fmt.Errorf("max_depth must be at least 1, got %d", *depth)
+	}
+	l[axiom] = *depth
+	return nil
+}
+
+// Boundary establishes the terms of demeter/train-wreck as the project configured them.
+func (c *Charter) Boundary() trust.Boundary {
+	return trust.Establish(c.depths.of(trust.Axiom), true)
+}
+
+// Ceiling establishes the terms of calisthenics/one-level-indentation as the project configured them.
+func (c *Charter) Ceiling() indentation.Ceiling {
+	return indentation.Enforce(c.depths.of(indentation.Axiom))
 }
 
 // roster lists the structs with auxiliary fields a project declares as First-Class Collections.
@@ -71,6 +111,11 @@ func (c *Charter) Custody() (collections.Custody, error) {
 	return c.dedicated.custody(c.level)
 }
 
+// JudgesTests reports whether the project asked for its test files to be audited too.
+func (c *Charter) JudgesTests() bool {
+	return c.tests
+}
+
 // Discover reads the Charter that governs an audit target. Without a file, the defaults apply.
 func Discover(target string) (Charter, error) {
 	location, err := locate(target)
@@ -92,11 +137,17 @@ func Discover(target string) (Charter, error) {
 }
 
 type document struct {
-	Axioms map[string]yaml.Node `yaml:"axioms"`
+	Tests  bool    `yaml:"tests"`
+	Axioms entries `yaml:"axioms"`
 }
 
 type axiomTerms struct {
 	Enabled *bool `yaml:"enabled"`
+}
+
+type depthTerms struct {
+	Enabled  *bool `yaml:"enabled"`
+	MaxDepth *int  `yaml:"max_depth"`
 }
 
 type collectionTerms struct {
@@ -129,12 +180,20 @@ func Parse(raw []byte) (Charter, error) {
 
 // charter turns the document into a Charter, reporting every invalid axiom entry at once.
 func (d document) charter() (Charter, error) {
-	terms := Charter{disabled: exemptions{}}
-	problems := make([]error, 0, len(d.Axioms))
-	for _, axiom := range slices.Sorted(maps.Keys(d.Axioms)) {
-		problems = append(problems, terms.adopt(axiom, d.Axioms[axiom]))
+	terms := Charter{disabled: exemptions{}, depths: limits{}, tests: d.Tests}
+	return terms, d.Axioms.adoptedBy(&terms)
+}
+
+// entries are the terms written for each axiom, as found in the file.
+type entries map[string]yaml.Node
+
+// adoptedBy gives every entry to the Charter, in the order of the axiom ids.
+func (e entries) adoptedBy(terms *Charter) error {
+	problems := make([]error, 0, len(e))
+	for _, axiom := range slices.Sorted(maps.Keys(e)) {
+		problems = append(problems, terms.adopt(axiom, e[axiom]))
 	}
-	return terms, errors.Join(problems...)
+	return errors.Join(problems...)
 }
 
 func (c *Charter) adopt(axiom string, node yaml.Node) error {
@@ -156,11 +215,26 @@ func (c *Charter) adopt(axiom string, node yaml.Node) error {
 }
 
 func (c *Charter) adoptTerms(axiom string, raw []byte) (*bool, error) {
-	if axiom != collections.Axiom {
-		var terms axiomTerms
-		err := decodeStrictly(raw, &terms)
-		return terms.Enabled, err
+	switch axiom {
+	case collections.Axiom:
+		return c.adoptCollectionTerms(raw)
+	case trust.Axiom, indentation.Axiom:
+		return c.adoptDepthTerms(axiom, raw)
 	}
+	var terms axiomTerms
+	err := decodeStrictly(raw, &terms)
+	return terms.Enabled, err
+}
+
+func (c *Charter) adoptDepthTerms(axiom string, raw []byte) (*bool, error) {
+	var terms depthTerms
+	if err := decodeStrictly(raw, &terms); err != nil {
+		return nil, err
+	}
+	return terms.Enabled, c.depths.set(axiom, terms.MaxDepth)
+}
+
+func (c *Charter) adoptCollectionTerms(raw []byte) (*bool, error) {
 	var terms collectionTerms
 	if err := decodeStrictly(raw, &terms); err != nil {
 		return nil, err

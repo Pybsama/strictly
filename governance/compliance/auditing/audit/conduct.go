@@ -16,10 +16,20 @@ import (
 	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
 )
 
-// Scope is what an Audit is asked to judge: a path, and optionally an explicit selection of axioms.
+// Scope is what an Audit is asked to judge: a path, optionally an explicit selection of axioms,
+// and optionally only the files that changed since the last commit.
 type Scope struct {
 	TargetPath    string
 	EnabledAxioms Selection
+	ChangedOnly   bool
+}
+
+// files lists what the Scope asks to judge, among the files the audit covers.
+func (s Scope) files(covered coverage) ([]string, error) {
+	if s.ChangedOnly {
+		return covered.changed(s.TargetPath)
+	}
+	return covered.discover(s.TargetPath)
 }
 
 // Conduct walks the target scope (file, directory, or repository) and issues a Verdict.
@@ -32,11 +42,12 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 	if err := scope.recognize(); err != nil {
 		return verdict.Verdict{}, err
 	}
-	files, err := discoverFiles(scope.TargetPath)
+	terms, err := charter.Discover(scope.TargetPath)
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	terms, err := charter.Discover(scope.TargetPath)
+	covered := coverage{tests: terms.JudgesTests()}
+	files, err := scope.files(covered)
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
@@ -45,11 +56,14 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 		return verdict.Verdict{}, err
 	}
 
-	axioms := newDocket(scope.enforcing(&terms), custody)
+	axioms := newDocket(scope.enforcing(&terms), &terms, custody)
 	heard := axioms.inspect(files)
+	if len(files) > 0 && heard.judgedNothing() {
+		return verdict.Verdict{}, fmt.Errorf("nothing to inspect in %s: every Go file found is generated", scope.TargetPath)
+	}
 	inspected := heard.sources()
 
-	acrossProject, unread, err := axioms.judgeAcross(inspected, terms.DedicatedTypes())
+	acrossProject, unread, err := axioms.judgeAcross(inspected, terms.DedicatedTypes(), covered)
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
@@ -81,10 +95,43 @@ func absolute(path string) string {
 	return resolved
 }
 
-// discoverFiles lists the Go files under root. Like the Go tool, it leaves out directories that
+// coverage is which files of the project an audit reads: its Go source, and its tests when the
+// Charter asks for them.
+type coverage struct {
+	tests bool
+}
+
+// admits reports whether a file name is one the audit reads.
+func (c coverage) admits(name string) bool {
+	return golang.IsSource(name) || c.tests && golang.IsTest(name)
+}
+
+// discover lists the files to judge under root. A target that holds none is an error: an audit
+// that judged nothing must not read as an approval of a mistyped path.
+func (c coverage) discover(root string) ([]string, error) {
+	files, err := c.walk(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("nothing to inspect in %s: %s", root, c.wanted())
+	}
+	return files, nil
+}
+
+// wanted says what the audit looked for, so the reader can tell a wrong path from a path that
+// holds only what was left out.
+func (c coverage) wanted() string {
+	if c.tests {
+		return "no Go file found"
+	}
+	return "no Go file found (test files are left out unless `tests: true` is set in " + charter.FileName + ")"
+}
+
+// walk lists the admitted files under root. Like the Go tool, it leaves out directories that
 // hold no code of the project: vendored and generated trees, test fixtures, and any directory
 // whose name starts with a dot or an underscore. The root itself is always walked.
-func discoverFiles(root string) ([]string, error) {
+func (c coverage) walk(root string) ([]string, error) {
 	var files []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -93,7 +140,7 @@ func discoverFiles(root string) ([]string, error) {
 		if d.IsDir() {
 			return enterDirectory(root, path, d.Name())
 		}
-		if golang.IsSource(d.Name()) {
+		if c.admits(d.Name()) {
 			files = append(files, path)
 		}
 		return nil

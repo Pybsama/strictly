@@ -153,6 +153,7 @@ type Artifact struct {
 	Dialect     string
 	Package     string // Identidade do pacote dentro do Project (ex: caminho de importação)
 	PackageName string // Nome declarado do pacote
+	Generated   bool   // Escrito por um programa, não por alguém do projeto
 	Imports     Imports
 	Types       Types
 	Variables   Variables

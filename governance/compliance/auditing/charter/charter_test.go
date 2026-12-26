@@ -45,6 +45,18 @@ axioms:
 	}
 }
 
+func TestParse_ReadsWhetherTestsAreJudged(t *testing.T) {
+	for raw, want := range map[string]bool{"": false, "tests: false\n": false, "tests: true\n": true} {
+		terms, err := charter.Parse([]byte(raw))
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", raw, err)
+		}
+		if terms.JudgesTests() != want {
+			t.Errorf("%q: got tests judged %v, want %v", raw, terms.JudgesTests(), want)
+		}
+	}
+}
+
 func TestParse_DefaultsWhenEmpty(t *testing.T) {
 	for _, raw := range []string{"", "# only a comment\n", "axioms:\n"} {
 		terms, err := charter.Parse([]byte(raw))
@@ -69,6 +81,9 @@ func TestParse_RejectsWhatItDoesNotUnderstand(t *testing.T) {
 		{"unknown axiom parameter", "axioms:\n  calisthenics/no-else:\n    level: restrictive\n", "level"},
 		{"dedicated type without a type name", "axioms:\n  calisthenics/first-class-collections:\n    dedicated: [github.com/acme/shop/cart]\n", "<import path>.<TypeName>"},
 		{"dedicated type without a package", "axioms:\n  calisthenics/first-class-collections:\n    dedicated: [.Cart]\n", "<import path>.<TypeName>"},
+		{"max_depth that allows nothing", "axioms:\n  demeter/train-wreck:\n    max_depth: 0\n", "max_depth must be at least 1"},
+		{"max_depth on an axiom that has no depth", "axioms:\n  calisthenics/no-else:\n    max_depth: 2\n", "max_depth"},
+		{"tests that is not a boolean", "tests: sometimes\n", "sometimes"},
 		{"malformed yaml", "axioms: [\n", "yaml"},
 	}
 	for _, tt := range tests {

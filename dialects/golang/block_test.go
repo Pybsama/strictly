@@ -225,3 +225,40 @@ func (c *Cart) F(orders []Order) {
 		t.Errorf("routes\n got: %q\nwant: %q", got, want)
 	}
 }
+
+func TestInspect_ReadsTheInitializersOfPackageVariables(t *testing.T) {
+	const src = `package flow
+
+var limit = 10
+
+var handle = func(c *Cart) {
+	for range c.items {
+		if c.owner == "" {
+			return
+		}
+	}
+	c.Wallet().Pocket().Open()
+}
+
+var routes = map[string]func(*Cart){
+	"clear": func(c *Cart) { c.items = append(c.items, 1) },
+}
+`
+	art, err := golang.Inspect("flow.go", []byte(src))
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if len(art.Behaviors) != 2 {
+		t.Fatalf("got %d behaviors, want one for each initializer that does something", len(art.Behaviors))
+	}
+	handle := findBehavior(t, art, "handle")
+	if got := shapeOf(handle.Blocks); got != "LOOP(IF)" {
+		t.Errorf("blocks of handle: got %q, want %q", got, "LOOP(IF)")
+	}
+	if len(handle.Chains) != 1 || len(handle.Handlings) != 1 {
+		t.Errorf("handle: got %d chains and %d handlings, want 1 and 1", len(handle.Chains), len(handle.Handlings))
+	}
+	if routes := findBehavior(t, art, "routes"); len(routes.Handlings) != 1 {
+		t.Errorf("routes: got %d handlings, want the append inside the table", len(routes.Handlings))
+	}
+}

@@ -72,7 +72,26 @@ func declaresModule(line string) bool {
 	return len(fields) >= 2 && fields[0] == "module"
 }
 
-// IsSource reports whether a file name is Go source that audits inspect (tests are left out).
+// IsSource reports whether a file name is Go source other than a test.
 func IsSource(name string) bool {
-	return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
+	return strings.HasSuffix(name, ".go") && !IsTest(name)
+}
+
+// IsTest reports whether a file name is a Go test file.
+func IsTest(name string) bool {
+	return strings.HasSuffix(name, "_test.go")
+}
+
+// externalTestSuffix ends the name of the package a directory may hold next to its own, for
+// tests that see only what the package exports.
+const externalTestSuffix = "_test"
+
+// PackageOf returns the identity of the package a file of the directory declares. The external
+// test package of a directory (package cart_test) is a package of its own: it may declare the
+// same names as the package it tests.
+func (m Module) PackageOf(dir, packageName string) string {
+	if strings.HasSuffix(packageName, externalTestSuffix) {
+		return m.PackageAt(dir) + externalTestSuffix
+	}
+	return m.PackageAt(dir)
 }

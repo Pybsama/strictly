@@ -31,14 +31,17 @@ const (
 const usage = `strictly — Deterministic architectural & design guardrail for AI-generated code
 
 Usage:
-  strictly check [path] [--axioms=all|id1,id2] [--format=human|agent]
+  strictly check [path] [--axioms=all|id1,id2] [--format=human|agent] [--diff]
+
+  --diff  judge only the files that changed since the last commit: modified,
+          staged or not yet tracked (needs Git)
   strictly explain <axiom-id>
   strictly axioms
 
 Exit codes:
   0  approved: everything was inspected and no violation was found
   1  rejected: at least one violation was found
-  2  error: bad usage, or files that could not be inspected and no violation found`
+  2  error: bad usage, nothing to inspect, or files that could not be inspected and no violation found`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -68,6 +71,7 @@ type request struct {
 	target string
 	axioms []string
 	format string
+	diff   bool
 }
 
 // parseCheck reads the arguments of `check`. Flags may come before or after the path.
@@ -76,6 +80,8 @@ func parseCheck(args []string) (request, error) {
 	flags.SetOutput(io.Discard)
 	axioms := flags.String("axioms", "all", "Comma-separated list of axioms to enforce (e.g., demeter/train-wreck)")
 	format := flags.String("format", formatHuman, "Output format: human | agent")
+
+	diff := flags.Bool("diff", false, "Judge only the files that changed since the last commit")
 
 	paths, err := positionals(flags, args)
 	if err != nil {
@@ -87,7 +93,7 @@ func parseCheck(args []string) (request, error) {
 	if *format != formatHuman && *format != formatAgent {
 		return request{}, fmt.Errorf("unknown format %q (want %q or %q)", *format, formatHuman, formatAgent)
 	}
-	return request{target: targetAmong(paths), axioms: parseAxiomFilter(*axioms), format: *format}, nil
+	return request{target: targetAmong(paths), axioms: parseAxiomFilter(*axioms), format: *format, diff: *diff}, nil
 }
 
 // positionals parses the flags and returns the arguments that are not flags. The flag package
@@ -123,7 +129,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	}
 
 	started := time.Now()
-	judgment, err := audit.Conduct(audit.Scope{TargetPath: asked.target, EnabledAxioms: asked.axioms})
+	judgment, err := audit.Conduct(audit.Scope{TargetPath: asked.target, EnabledAxioms: asked.axioms, ChangedOnly: asked.diff})
 	if err != nil {
 		fmt.Fprintf(stderr, "audit error: %v\n", err)
 		return exitError

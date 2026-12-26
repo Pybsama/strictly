@@ -15,15 +15,16 @@ import (
 // assembleProject extends the audit target with the project packages it depends on,
 // so that types declared outside the files being judged can be resolved:
 // the rest of each target package and, transitively, every imported package of the same module.
-// External libraries are never read.
+// External libraries are never read, and test files are read only when the audit covers them.
 //
 // A file of the Project that cannot be read or parsed is returned as an Omission: the types it
 // declares stay unresolved, so what depends on them was not fully judged.
 func assembleProject(
 	inspected []*artifact.Artifact,
 	dedicated []artifact.Identity,
+	covered coverage,
 ) (*artifact.Project, []verdict.Omission, error) {
-	extent := &reach{modules: modules{}, visited: ledger{}, held: ledger{}}
+	extent := &reach{covered: covered, modules: modules{}, visited: ledger{}, held: ledger{}}
 	for _, source := range inspected {
 		extent.hold(source)
 	}
@@ -116,6 +117,7 @@ func (u *unread) note(path string, cause error) {
 
 // reach tracks how far into the Project an audit has read.
 type reach struct {
+	covered coverage
 	modules modules
 	visited ledger // Directories already read in full
 	held    ledger // Files already inspected
@@ -142,7 +144,7 @@ func (r *reach) hold(source *artifact.Artifact) {
 // settle gives the Artifact its package identity and queues every directory it depends on.
 func (r *reach) settle(source *artifact.Artifact, dir string) {
 	module := r.modules.of(dir)
-	source.Package = module.PackageAt(dir)
+	source.Package = module.PackageOf(dir, source.PackageName)
 	r.sources.add(source)
 	r.pending.push(dir)
 	for imported := range source.AllImports() {
@@ -178,7 +180,7 @@ func (r *reach) read(dir string) {
 
 func (r *reach) inspect(dir string, entry os.DirEntry) {
 	file := filepath.Join(dir, entry.Name())
-	if entry.IsDir() || !golang.IsSource(entry.Name()) || !r.held.claim(file) {
+	if entry.IsDir() || !r.covered.admits(entry.Name()) || !r.held.claim(file) {
 		return
 	}
 	src, err := os.ReadFile(file)
