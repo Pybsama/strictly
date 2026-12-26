@@ -1,11 +1,7 @@
 // Package trust julga o axioma demeter/train-wreck: um comportamento não fala com estranhos.
 package trust
 
-import (
-	"slices"
-
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
-)
+import "github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 
 // Axiom identifica o axioma julgado por este pacote.
 const Axiom = "demeter/train-wreck"
@@ -27,30 +23,27 @@ func Establish(maxDepth int, allowFluent bool) Boundary {
 	}
 }
 
-// Allows verifica se uma cadeia de colaboração respeita a fronteira de confiança.
-func (b Boundary) Allows(
-	chain artifact.Chain,
-	ownerAlias string,
-	ownedFields, fluentMethods map[string]bool,
-) bool {
-	if chain.IsPackageCall {
-		return true
-	}
-	if chain.StrangerDepth(ownerAlias, ownedFields) <= b.maxDepth {
-		return true
-	}
-	if b.allowFluent && b.staysOnSameReceiver(chain.Steps, fluentMethods) {
-		return true
-	}
-	return false
+// encounter é uma cadeia diante da fronteira: os seus saltos já resolvidos no Project e o que o
+// comportamento que a escreve possui.
+type encounter struct {
+	chain         artifact.Chain
+	hops          artifact.Hops
+	ownerAlias    string
+	ownedFields   map[string]bool
+	fluentMethods map[string]bool
 }
 
-// staysOnSameReceiver verifica se cada salto intermediário retorna o próprio receptor.
-// O último salto pode ser um método terminal (ex: Build(), Execute(), Save()).
-func (b Boundary) staysOnSameReceiver(steps []string, fluentMethods map[string]bool) bool {
-	if len(steps) < 2 || len(fluentMethods) == 0 {
-		return false
+// depth mede quantos estranhos a cadeia atravessa além de um amigo imediato.
+func (b Boundary) depth(met encounter) int {
+	if met.chain.IsPackageCall {
+		return 0
 	}
-	intermediate := steps[:len(steps)-1]
-	return !slices.ContainsFunc(intermediate, func(step string) bool { return !fluentMethods[step] })
+	if b.allowFluent && met.chain.StaysOnReceiver(met.fluentMethods) {
+		return 0
+	}
+	strangers := met.hops.Strangers()
+	if met.chain.ReachesOwnedField(met.ownerAlias, met.ownedFields) {
+		return max(strangers-1, 0)
+	}
+	return strangers
 }

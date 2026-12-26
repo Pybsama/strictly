@@ -1,6 +1,10 @@
 package indentation
 
-import "github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+import (
+	"iter"
+
+	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+)
 
 // Detect audita todos os comportamentos de um Artifact contra o Ceiling de indentação.
 func Detect(ceiling Ceiling, target *artifact.Artifact) []Breach {
@@ -10,7 +14,7 @@ func Detect(ceiling Ceiling, target *artifact.Artifact) []Breach {
 
 	var found findings
 	for behavior := range target.AllBehaviors() {
-		found.walkBlocks(ceiling, behavior.Name, behavior.Blocks, 1)
+		found.walkAll(ceiling, behavior.Name, behavior.AllBlocks(), 1)
 	}
 	return found
 }
@@ -18,8 +22,8 @@ func Detect(ceiling Ceiling, target *artifact.Artifact) []Breach {
 // findings acumula as quebras à medida que os blocos de um Artifact são percorridos.
 type findings []Breach
 
-func (f *findings) walkBlocks(ceiling Ceiling, behaviorName string, blocks []artifact.Block, depth int) {
-	for _, block := range blocks {
+func (f *findings) walkAll(ceiling Ceiling, behaviorName string, blocks iter.Seq[artifact.Block], depth int) {
+	for block := range blocks {
 		f.walkBlock(ceiling, behaviorName, block, depth)
 	}
 }
@@ -38,7 +42,7 @@ func (f *findings) walkBlock(ceiling Ceiling, behaviorName string, block artifac
 		})
 		return
 	}
-	f.walkBlocks(ceiling, behaviorName, block.Children, depth+1)
+	f.walkAll(ceiling, behaviorName, block.AllChildren(), depth+1)
 	if block.ElseBranch != nil {
 		f.walkBlock(ceiling, behaviorName, *block.ElseBranch, depth)
 	}

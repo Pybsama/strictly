@@ -34,27 +34,46 @@ The **Law of Demeter (LoD)**, famously summarized as **"Don't talk to strangers"
 - **Why it matters for AI-generated code:** LLMs optimize for the shortest path to fetch data, frequently generating "wallet-handing" code (`cashier` reaching into `customer.GetWallet().GetBills()`). These "train wrecks" expose internal object graphs, couple callers to transitive dependencies, and turn unit testing into a nightmare of nested mocks.
 
 ## 2. Deterministic Heuristic (Algorithm)
-1. Traverse all `artifact.Behavior` nodes inside an `artifact.Artifact`.
-2. Inspect every `artifact.Chain` (`Initiator` + `Steps`) executed within the behavior:
-   - **Package Scope Exclusion:** If `Chain.IsPackageCall == true` (e.g., `fmt.Println`), treat depth as `0` (module boundary, not an object traversal).
-   - **Fluent Interface Exclusion:** If `allow_fluent` is enabled and `Chain.IsFluentPipeline == true` (every method in the chain returns the exact same type as its receiver), treat depth as `0` because the caller remains talking to the exact same immediate friend.
-     Fluent methods are resolved through the `Project`: the ones declared in the Artifact's own package, in any file, and the ones declared in the Project packages it imports. A builder that lives in an external library is not read, so its chains are still reported.
-   - **Direct Owned Field Normalization:** If `Chain.Initiator` is the behavior's own receiver (`this`/`self`/`c`) and `Steps[0]` is a direct field owned by `Behavior.OwnerType` (e.g., `c.wallet.Deduct()`), discount the first hop (`StrangerDepth = len(Steps) - 1`). The fields of `Behavior.OwnerType` are resolved through the `Project`, within the Artifact's own package: in languages such as Go a type and its methods may be declared in different files.
-   - **Violation Condition:** If `StrangerDepth > max_depth` (default `1`), emit a violation at `Chain.At`.
-3. **Where chains are looked for:** everywhere in the behavior, including the arguments of another call (`log.Print(customer.GetWallet().GetBalance())`) and the bodies of function literals (closures).
-4. **Where a chain starts:** at the name its first hop is called on. Indexing, slicing, dereferencing, parentheses and type assertions are transparent, so `orders[0].Customer().Wallet()` starts at `orders` and is two hops deep. A chain that starts at the result of a function (`load().Customer().Wallet()`) starts at that function, and one that starts at a composite literal (`Cart{}.Items().First()`) starts at its type. A chain that starts at any other expression, such as a called function literal, is not reported.
+
+### 2.1 Vocabulary
+- **Chain:** an Initiator followed by Hops (`customer.GetWallet().GetBalance()`, `order.customer.wallet.balance`). A Chain with a call is recorded whatever its length; a Chain made only of reads is recorded when it has two Hops or more.
+- **Hop:** one step of a Chain. It is a **call** (`.GetWallet()`) or a **read** of a field (`.wallet`).
+- **Asked type:** the type a Hop is asked of. It is resolved through the `Project`, starting at the type of the Initiator and following each field and each method result, as written in their declarations.
+- **Data Structure:** a struct declared in the Project that declares no method. It exposes data and has no behavior to ask.
+- **Outside type:** a type of a package the Project does not hold: the standard library or an external library. Its design belongs to somebody else, so what is asked of it is not judged.
+
+### 2.2 Counting strangers
+1. Traverse all `artifact.Behavior` nodes inside an `artifact.Artifact` and inspect every `artifact.Chain` of the behavior.
+2. **Package Scope Exclusion:** if `Chain.IsPackageCall == true` (e.g., `fmt.Println`, `http.DefaultClient.Timeout`), the depth is `0`: a package is a namespace, not an object.
+3. Count the Hops, from the first to the last:
+   - a **call** counts `1`;
+   - a **read** counts `1` when its Asked type is declared in the Project and is not a Data Structure;
+   - a **read** asked of a Data Structure does not count (`config.Server.Port`);
+   - a **read** whose Asked type cannot be resolved does not count: a variable whose type is not written in the function.
+4. **Project boundary:** counting stops at the first Hop whose Asked type is an Outside type. That Hop and every Hop after it do not count, call or read: `resp.Request.URL.Query().Get("id")` is `0` deep. The Hops that lead to the Outside type are asked of the Project and still count: `o.customer.query.Where(...).Limit(1)` is `2` deep when `query` is a builder of an external library.
+5. **Direct Owned Field Normalization:** if `Chain.Initiator` is the behavior's own receiver and the first Hop is a direct field owned by `Behavior.OwnerType` (e.g., `c.wallet.Deduct()`), that Hop does not count. The fields of `Behavior.OwnerType` are resolved through the `Project`, within the Artifact's own package: in languages such as Go a type and its methods may be declared in different files.
+6. **Fluent Interface Exclusion:** if every Hop before the last one is a method that returns the type of its own receiver, the depth is `0`: the caller keeps talking to the same immediate friend. Fluent methods are resolved by name through the `Project`: the ones declared in the Artifact's own package, in any file, and the ones declared in the Project packages it imports.
+7. **Violation Condition:** if the depth is greater than `1`, emit a violation at `Chain.At`.
+
+### 2.3 Where chains are found
+- **Everywhere in the behavior**, including the arguments of another call (`log.Print(customer.GetWallet().GetBalance())`), the target of an assignment (`order.customer.address.city = c`) and the bodies of function literals (closures).
+- **A chain starts** at the name its first Hop is taken from. Slicing, dereferencing, parentheses and type assertions are transparent, and indexing stands for an element: `orders[0].Customer().Wallet()` starts at `orders` and is two Hops deep. A chain that starts at the result of a function (`load().Customer().Wallet()`) starts at that function, one that starts at a composite literal (`Cart{}.Items().First()`) starts at its type, and one that starts at a called function literal starts at `func`.
+- **The type of the Initiator** is inferred syntactically within one function, as in `calisthenics/first-class-collections`: the receiver, parameters, named results, `var x T`, `x := T{}`, `x := load()`, the variable of a `range`, simple local aliases and package-level variables.
 
 ## 3. Known Exceptions & False Positives (Edge Cases)
 To keep analysis deterministic and free of brittle naming heuristics across languages, the dialect inspector and rule enforce these structural boundaries:
-- **Fluent Interfaces & Builders (Structural Self-Return):** When each chained method returns the receiver's own type (`ReceiverType == ReturnType`, e.g., `func (b *QueryBuilder) Where(...) *QueryBuilder`), the caller never traverses to a stranger—every call interacts with the exact same instance (`IsFluentPipeline == true`). Controlled via `allow_fluent: true`.
-- **Direct Field Delegation on `this`/`self`:** Calling `c.wallet.Deduct(10)` inside a `Customer` method accesses a direct possession of the current object (`wallet`), which is permitted by Law of Demeter Rule #4 (`StrangerDepth == 1`). Reaching deeper (`c.wallet.GetPocket().Deduct(10)`) yields `StrangerDepth == 2` and triggers a violation.
+- **Fluent Interfaces & Builders (Structural Self-Return):** When each chained method returns the receiver's own type (`ReceiverType == ReturnType`, e.g., `func (b *QueryBuilder) Where(...) *QueryBuilder`), the caller never traverses to a stranger: every call interacts with the exact same instance.
+- **Types outside the Project:** nothing asked of an Outside type counts. `resp.Body.Close()`, `req.URL.Path` and `query.Where(...).OrderBy(...).Limit(10)` are never reported when `resp`, `req` and `query` are values of the standard library or of an external library: the project cannot add a method to them, so "ask the immediate friend" has no answer there. A value is known to be of an Outside type by its declared type (`q squirrel.SelectBuilder`), by the function that produced it (`made := sq.Select("id")`) or by the declared type of the field or method result that leads to it.
+- **Direct Field Delegation on `this`/`self`:** Calling `c.wallet.Deduct(10)` inside a `Customer` method accesses a direct possession of the current object (`wallet`), which is permitted by Law of Demeter Rule #4. Reaching deeper (`c.wallet.GetPocket().Deduct(10)`) is two Hops deep and triggers a violation.
 - **Package / Namespace Qualifiers:** In languages like Go (`http.DefaultClient.Do(req)`) or Python (`os.path.join()`), the package name is a namespace rather than an object instance. The dialect inspector marks package roots (`IsPackageCall = true`) before evaluating depth.
-- **Pure Data Structures (DTOs):** Accessing nested fields on passive data structures without behavior (e.g., deserialized JSON config structs) is permitted under Clean Code's distinction between *Objects* (hide data, expose behavior) and *Data Structures* (expose data, no behavior). The axiom only inspects chains that contain a call, so plain field access (`config.Server.Port`) is never reported.
+- **Pure Data Structures (DTOs):** Reading nested fields of passive data structures (e.g., deserialized JSON config structs) is permitted under Clean Code's distinction between *Objects* (hide data, expose behavior) and *Data Structures* (expose data, no behavior). `config.Server.Port` is never reported while `Config` and `Server` declare no method. A struct that gains a method becomes an Object, and reading through it starts to count.
 
 Known blind spots:
-- A chain of field accesses without a call (`order.customer.wallet.balance`) is not reported, whether or not the structures involved have behavior.
-- The fluent methods of an external library are not known, so its builders are reported as train wrecks.
-- A chain that starts at a called function literal is not reported.
+- A read whose Asked type cannot be resolved does not count, so a chain of reads through a variable of unknown type (the result of a call through a function value, a channel receive, a type assertion) is not reported.
+- A Data Structure is recognized by its own declaration only: a struct that declares no method but embeds one that does is still a Data Structure.
+- The Fluent Interface Exclusion compares method names, not the type each method is called on: a chain is accepted when its intermediate Hops have the names of fluent methods the Artifact can see, even when they are called on another type.
+- A call whose Asked type cannot be resolved counts, because nothing says the type is outside the Project: a value of an external library held in a variable whose type is not written in the function (received from a channel, taken from a type assertion, returned through a function value) is still reported. Without a Go module, packages are not identified by import path and every imported package is read as outside.
+- Indexing in the middle of a chain (`a.Orders()[0].Total()`) is read as transparent for the count, but the type after it is not resolved.
 
 ## 4. Configuration Parameters
 Configured in `.strictly.yaml` under `axioms`:
@@ -67,7 +86,7 @@ axioms:
 
 - `enabled` (bool, default: `true`)
 
-`max_depth` is fixed at `1` and `allow_fluent` at `true`. They are not read from the configuration yet, and a key the audit does not know is rejected.
+The maximum depth is fixed at `1` and the Fluent Interface Exclusion is always applied. They are not read from the configuration yet, and a key the audit does not know is rejected.
 
 ## 5. Language-Agnostic Fixtures & Refactoring Guide
 Apply **"Tell, Don't Ask"** or **"Hide Delegate"**: never ask a collaborator for its internal possessions; tell the collaborator what outcome you need.

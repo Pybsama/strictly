@@ -9,6 +9,7 @@
 2. **Low Memory & Millisecond Execution:** Bounded worker pools (`runtime.NumCPU()`), streaming file discovery, and `O(N)` single-pass AST/IR evaluation.
 3. **Token-Optimized Agent Output:** `--format=agent` outputs strictly `<path>:<line>|<axiom-id>|<actionable-guidance>` (~15 tokens per violation).
 4. **Spec-Driven Rule Engineering:** No axiom is implemented without a corresponding academic/technical Markdown spec in `knowledge/` embedded via `//go:embed`.
+5. **Project Code Only:** An audit judges the code of the project and nothing else. External libraries (the standard library, dependencies, vendored trees) belong to another person, company or community: they are never read and never judged, and what a project is forced to write by their design (a field it must read, a chain of calls a builder demands) is not held against the project.
 
 ---
 
@@ -44,7 +45,7 @@ Implemented as `calisthenics/first-class-collections`. Its specification, `knowl
 
 A defined collection type such as `type Items []Item` can serve as a dedicated collection type with its own methods. A type alias such as `type Items = []Item` does not create a dedicated type and counts as a direct collection for isolation. A struct whose only field is a collection is recognized automatically as dedicated; a dedicated struct with additional fields must be declared in project configuration. Configured structs are identified by Go import path and type name, and a configured type that does not exist in the project is rejected.
 
-Collection declarations are resolved across files and packages within the project, including packages outside the audit target; external libraries are never read. Within a function, the analysis follows local aliases, range variables, indexed elements and the results of functions and methods declared in the project, respecting lexical scope. It does not trace manipulation through calls to auxiliary functions.
+Collection declarations are resolved across files and packages within the project, including packages outside the audit target; external libraries are never read. Within a function, the analysis follows local aliases, range variables, indexed elements and the results of functions and methods declared in the project, respecting lexical scope. A field passed as an argument to a function or method of the project is followed through every function it is passed on to: what any of them does to that parameter counts at the call. A function that returns a collection field as it is yields it, so handling the result is handling the field. Package-level variables that hold a collection are judged like fields.
 
 ### Other Axioms
 
@@ -82,7 +83,7 @@ Flags of `check` may come before or after the path.
 
 ### Known Gaps
 
-- Thresholds written in the specifications (`max_depth`, `allow_fluent`) are fixed in code and not read from `.strictly.yaml`.
+- The maximum depth of a chain and of nesting are fixed in code and not read from `.strictly.yaml`.
 - Each specification lists the blind spots of its own axiom.
 - A target with no Go file is reported as `APPROVED: 0 artifacts`.
 

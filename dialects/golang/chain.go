@@ -7,54 +7,90 @@ import (
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
-// itinerary collects the call chains of a function body, in source order.
+// span is the stretch of source an expression occupies; it tells apart expressions that start
+// at the same place (load and load()).
+type span struct {
+	from, to token.Pos
+}
+
+func spanOf(expr ast.Expr) span {
+	return span{from: expr.Pos(), to: expr.End()}
+}
+
+// origins holds what the expressions of a function stand for, as known where each is written.
+type origins map[span]artifact.Access
+
+// note remembers what an expression stands for.
+func (o origins) note(expr ast.Expr, stood artifact.Access) {
+	o[spanOf(expr)] = stood
+}
+
+// of returns what an expression stands for; nothing that can be traced when it is not known.
+func (o origins) of(expr ast.Expr) artifact.Access {
+	if expr == nil {
+		return artifact.Access{}
+	}
+	return o[spanOf(expr)]
+}
+
+// itinerary collects the chains of a function body, in source order.
 type itinerary struct {
 	fset     *token.FileSet
 	path     string
 	packages map[string]bool
+	origins  origins
 	chains   route
 }
 
-// route holds the call chains found so far.
+// route holds the chains found so far.
 type route []artifact.Chain
 
 func (r *route) add(chain artifact.Chain) {
 	*r = append(*r, chain)
 }
 
-// chainsIn returns every call chain written under a node, including the ones inside the
-// arguments of another call and inside function literals.
-func chainsIn(fset *token.FileSet, path string, node ast.Node, packages map[string]bool) artifact.Chains {
-	travelled := &itinerary{fset: fset, path: path, packages: packages}
+// chainsIn returns every chain written under a node, including the ones inside the arguments
+// of a call and inside function literals. The origins give each chain the type it starts at.
+func chainsIn(fset *token.FileSet, path string, node ast.Node, packages map[string]bool, known origins) artifact.Chains {
+	travelled := &itinerary{fset: fset, path: path, packages: packages, origins: known}
 	ast.Inspect(node, travelled.visit)
 	return artifact.Chains(travelled.chains)
 }
 
 func (i *itinerary) visit(node ast.Node) bool {
-	call, isCall := node.(*ast.CallExpr)
-	if !isCall {
-		return true
+	switch expr := node.(type) {
+	case *ast.CallExpr:
+		i.follow(expr)
+		return false
+	case *ast.SelectorExpr:
+		i.follow(expr)
+		return false
 	}
-	i.record(call)
-	i.descend(call)
-	return false
+	return true
 }
 
-func (i *itinerary) record(call *ast.CallExpr) {
-	start, steps := unwindChain(call, nil)
-	if start.name == "" || len(steps) == 0 {
+// follow records the chain that ends at an expression and visits what hangs off it.
+func (i *itinerary) follow(expr ast.Expr) {
+	i.record(expr)
+	i.descend(expr)
+}
+
+func (i *itinerary) record(expr ast.Expr) {
+	start, taken := unwindChain(expr, nil, false)
+	if start.name == "" || !taken.isChain() {
 		return
 	}
-	position := i.fset.Position(start.pos)
+	position := i.fset.Position(start.node.Pos())
 	i.chains.add(artifact.Chain{
 		Initiator:     start.name,
 		IsPackageCall: start.isIdentifier && i.packages[start.name],
-		Steps:         steps,
+		Steps:         taken.names(),
+		Route:         taken.from(i.origins.of(start.node)),
 		At:            artifact.Location{Path: i.path, Line: position.Line, Column: position.Column},
 	})
 }
 
-// descend follows the spine of a recorded chain down to its origin. The calls on the spine are
+// descend follows the spine of a recorded chain down to its origin. The hops on the spine are
 // already part of that chain; only what hangs off it (arguments, indexes, the origin) is visited.
 func (i *itinerary) descend(expr ast.Expr) {
 	switch node := expr.(type) {
@@ -83,35 +119,125 @@ func (i *itinerary) inspect(exprs ...ast.Expr) {
 	}
 }
 
-// origin is where a call chain starts.
+// origin is where a chain starts.
 type origin struct {
 	name         string
-	pos          token.Pos
+	node         ast.Expr
 	isIdentifier bool // A bare name, the only origin that can be a package
 }
 
-// unwindChain walks a call chain from its last step back to its origin. Indexing, slicing,
-// dereferencing, parentheses and type assertions are transparent: orders[0].Customer().Wallet()
-// starts at orders. A chain that starts anywhere else has no name and is not reported.
-func unwindChain(expr ast.Expr, steps []string) (origin, []string) {
+// hop is one step of a chain as written: a call, the read of a field, or the element taken by
+// indexing, which is not a hop of its own but changes the type the next hop is asked of.
+type hop struct {
+	name    string
+	called  bool
+	element bool
+}
+
+// trail holds the hops of a chain, first to last.
+type trail []hop
+
+// before returns the trail with a hop placed ahead of the others.
+func (t trail) before(first hop) trail {
+	return append(trail{first}, t...)
+}
+
+// names lists the hops by name, leaving out the elements taken along the way.
+func (t trail) names() artifact.Steps {
+	names := make(artifact.Steps, 0, len(t))
+	for _, taken := range t {
+		names = taken.namedAmong(names)
+	}
+	return names
+}
+
+// calls counts the hops that are calls.
+func (t trail) calls() int {
+	calls := 0
+	for _, taken := range t {
+		calls += taken.callCount()
+	}
+	return calls
+}
+
+// isChain reports whether the trail is worth recording: any chain with a call, and a chain of
+// reads when it has two hops or more.
+func (t trail) isChain() bool {
+	hops := len(t.names())
+	return hops >= 2 || (hops == 1 && t.calls() == 1)
+}
+
+// from writes the trail as the Access it reaches, starting at what the origin stands for.
+func (t trail) from(start artifact.Access) artifact.Access {
+	reached := start
+	for _, taken := range t {
+		reached = taken.beyond(reached)
+	}
+	return reached
+}
+
+// namedAmong adds the name of the hop to the names; an element has none.
+func (h hop) namedAmong(names artifact.Steps) artifact.Steps {
+	if h.element {
+		return names
+	}
+	return append(names, h.name)
+}
+
+func (h hop) callCount() int {
+	if h.called {
+		return 1
+	}
+	return 0
+}
+
+func (h hop) beyond(reached artifact.Access) artifact.Access {
+	if h.element {
+		return reached.Element()
+	}
+	if h.called {
+		return reached.Calling(h.name)
+	}
+	return reached.Reaching(h.name)
+}
+
+// unwindChain walks a chain from its last hop back to its origin. Slicing, dereferencing,
+// parentheses and type assertions are transparent, and indexing takes an element:
+// orders[0].Customer().Wallet() starts at orders. A chain that starts at a function, a composite
+// literal or a called function literal starts there; any other origin has no name and is not
+// reported. The called flag says whether the expression is the function of a call.
+func unwindChain(expr ast.Expr, taken trail, called bool) (origin, trail) {
 	switch node := expr.(type) {
 	case *ast.CallExpr:
-		return unwindChain(node.Fun, steps)
+		return unwindCall(node, taken)
 	case *ast.SelectorExpr:
-		return unwindChain(node.X, append([]string{node.Sel.Name}, steps...))
+		return unwindChain(node.X, taken.before(hop{name: node.Sel.Name, called: called}), false)
+	case *ast.IndexExpr:
+		return unwindChain(node.X, taken.before(hop{element: true}), false)
 	case *ast.CompositeLit:
-		return origin{name: literalName(node), pos: node.Pos()}, steps
+		return origin{name: literalName(node), node: node}, taken
+	case *ast.FuncLit:
+		return origin{name: "func", node: node}, taken
 	case *ast.Ident:
-		return origin{name: node.Name, pos: node.Pos(), isIdentifier: true}, steps
+		return origin{name: node.Name, node: node, isIdentifier: true}, taken
 	}
 	if wrapped, isWrapper := wrappedBy(expr); isWrapper {
-		return unwindChain(wrapped, steps)
+		return unwindChain(wrapped, taken, false)
 	}
 	return origin{}, nil
 }
 
+// unwindCall continues through a call. A call to a plain function is where the chain starts:
+// what the function returns is the value the first hop is asked of.
+func unwindCall(call *ast.CallExpr, taken trail) (origin, trail) {
+	if function, plain := call.Fun.(*ast.Ident); plain {
+		return origin{name: function.Name, node: call, isIdentifier: true}, taken
+	}
+	return unwindChain(call.Fun, taken, true)
+}
+
 // wrappedBy returns the expression inside a form that does not change which value a chain is
-// called on: (x), *x, &x, x.(T), x[i], x[i, j] and x[a:b].
+// called on: (x), *x, &x, x.(T), x[i, j] and x[a:b].
 func wrappedBy(expr ast.Expr) (ast.Expr, bool) {
 	switch node := expr.(type) {
 	case *ast.ParenExpr:
@@ -121,8 +247,6 @@ func wrappedBy(expr ast.Expr) (ast.Expr, bool) {
 	case *ast.UnaryExpr:
 		return node.X, true
 	case *ast.TypeAssertExpr:
-		return node.X, true
-	case *ast.IndexExpr:
 		return node.X, true
 	case *ast.IndexListExpr:
 		return node.X, true

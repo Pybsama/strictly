@@ -3,8 +3,8 @@ package trust
 import "github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 
 // Detect executa a auditoria da Lei de Demeter sobre um Artifact.
-// O Project resolve o tipo dono de cada método, que pode estar declarado em outro arquivo do pacote.
-// Sem Project, apenas o próprio Artifact é consultado.
+// O Project resolve a quem cada salto de uma cadeia é feito, e o tipo dono de cada método, que
+// pode estar declarado em outro arquivo do pacote. Sem Project, apenas o próprio Artifact é consultado.
 func Detect(boundary Boundary, project *artifact.Project, target *artifact.Artifact) []Exposure {
 	if target == nil {
 		return nil
@@ -18,9 +18,15 @@ func Detect(boundary Boundary, project *artifact.Project, target *artifact.Artif
 
 	for behavior := range target.AllBehaviors() {
 		ownedFields := project.FieldsOwnedBy(target, behavior.OwnerType)
-
 		behavior.EachChain(func(chain artifact.Chain) {
-			exposures = append(exposures, boundary.exposedBy(chain, behavior.OwnerAlias, ownedFields, fluentMethods)...)
+			met := encounter{
+				chain:         chain,
+				hops:          project.Hops(target, chain),
+				ownerAlias:    behavior.OwnerAlias,
+				ownedFields:   ownedFields,
+				fluentMethods: fluentMethods,
+			}
+			exposures = append(exposures, boundary.exposedBy(met)...)
 		})
 	}
 
@@ -28,10 +34,10 @@ func Detect(boundary Boundary, project *artifact.Project, target *artifact.Artif
 }
 
 // exposedBy devolve a exposição de uma cadeia que atravessa a fronteira, ou nada quando ela a respeita.
-func (b Boundary) exposedBy(chain artifact.Chain, ownerAlias string, ownedFields, fluentMethods map[string]bool) []Exposure {
-	if b.Allows(chain, ownerAlias, ownedFields, fluentMethods) {
+func (b Boundary) exposedBy(met encounter) []Exposure {
+	depth := b.depth(met)
+	if depth <= b.maxDepth {
 		return nil
 	}
-	depth := chain.StrangerDepth(ownerAlias, ownedFields)
-	return []Exposure{newExposure(chain, depth, b.maxDepth)}
+	return []Exposure{newExposure(met.chain, depth, b.maxDepth)}
 }

@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/djurnel/strictly/dialects/golang"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
 	"github.com/djurnel/strictly/governance/compliance/auditing/catalog"
 	"github.com/djurnel/strictly/governance/compliance/auditing/charter"
 	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
@@ -20,7 +19,7 @@ import (
 // Scope is what an Audit is asked to judge: a path, and optionally an explicit selection of axioms.
 type Scope struct {
 	TargetPath    string
-	EnabledAxioms []string
+	EnabledAxioms Selection
 }
 
 // Conduct walks the target scope (file, directory, or repository) and issues a Verdict.
@@ -30,7 +29,7 @@ type Scope struct {
 // A file that cannot be read or parsed does not stop the audit: it is reported as an Omission,
 // and the Verdict is not an approval.
 func Conduct(scope Scope) (verdict.Verdict, error) {
-	if err := recognize(scope.EnabledAxioms); err != nil {
+	if err := scope.recognize(); err != nil {
 		return verdict.Verdict{}, err
 	}
 	files, err := discoverFiles(scope.TargetPath)
@@ -41,12 +40,12 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	custody, err := collections.Establish(terms.CollectionLevel(), terms.DedicatedTypes())
+	custody, err := terms.Custody()
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
 
-	axioms := newDocket(selection(scope.EnabledAxioms, terms), custody)
+	axioms := newDocket(scope.enforcing(&terms), custody)
 	heard := axioms.inspect(files)
 	inspected := heard.sources()
 
@@ -117,17 +116,21 @@ func isOutOfScope(directory string) bool {
 	return strings.HasPrefix(directory, ".") || strings.HasPrefix(directory, "_")
 }
 
+// Selection is an explicit choice of axioms, each named by its id or by a whole category
+// (e.g. calisthenics). An empty Selection is no choice: the Charter decides.
+type Selection []string
+
 // recognize rejects a selection that names no axiom. A mistyped id would otherwise select
 // nothing, and an audit that enforces nothing approves everything.
-func recognize(explicit []string) error {
+func (s Selection) recognize() error {
 	known := catalog.AvailableAxioms()
-	unknown := slices.IndexFunc(explicit, func(selected string) bool {
+	unknown := slices.IndexFunc(s, func(selected string) bool {
 		return !slices.Contains(known, selected) && !isCategory(selected)
 	})
 	if unknown < 0 {
 		return nil
 	}
-	return fmt.Errorf("unknown axiom %q (run `strictly axioms` to list them)", explicit[unknown])
+	return fmt.Errorf("unknown axiom %q (run `strictly axioms` to list them)", s[unknown])
 }
 
 // isCategory reports whether a selection names a whole category of axioms (e.g. calisthenics).
@@ -137,32 +140,24 @@ func isCategory(selected string) bool {
 	})
 }
 
-// selection decides which axioms an audit enforces: the explicit choice when there is one,
-// otherwise whatever the Charter keeps enabled.
-func selection(explicit []string, terms charter.Charter) func(string) bool {
-	if len(explicit) > 0 {
-		return buildFilter(explicit)
-	}
-	return terms.Enables
+// selects reports whether the Selection names an axiom, by its id or by its category.
+func (s Selection) selects(axiom string) bool {
+	category, _, _ := strings.Cut(axiom, "/")
+	return slices.Contains(s, axiom) || slices.Contains(s, category)
 }
 
-func buildFilter(selected []string) func(string) bool {
-	if len(selected) == 0 {
-		return func(string) bool { return true }
+// recognize rejects a Scope whose explicit selection names no axiom.
+func (s Scope) recognize() error {
+	return s.EnabledAxioms.recognize()
+}
+
+// enforcing decides which axioms an audit enforces: the explicit choice when there is one,
+// otherwise whatever the Charter keeps enabled.
+func (s Scope) enforcing(terms *charter.Charter) func(string) bool {
+	if len(s.EnabledAxioms) > 0 {
+		return s.EnabledAxioms.selects
 	}
-	set := make(map[string]bool, len(selected))
-	for _, s := range selected {
-		set[s] = true
-	}
-	return func(id string) bool {
-		if set[id] {
-			return true
-		}
-		if idx := strings.Index(id, "/"); idx > 0 && set[id[:idx]] {
-			return true
-		}
-		return false
-	}
+	return terms.Enables
 }
 
 func byLocation(a, b verdict.Violation) int {

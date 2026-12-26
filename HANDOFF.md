@@ -18,7 +18,7 @@
 `GLOSSARY.md` is the source of truth; use its terms and avoid the synonyms it lists. Never use technical suffixes (`Service`, `Handler`, `Parser`, `Engine`, `DTO`, `VO`). Always use single-word Go packages. The terms met most often in the code:
 - `Artifact`: Normalized representation of a source file (`governance/inspection/anatomy/artifact`).
 - `Behavior`: Function or method belonging to an `Artifact`.
-- `Chain`: Collaboration call sequence (`Initiator` + `Steps`) evaluated for stranger depth.
+- `Chain`: Sequence of `Hops` (calls and field reads) from an `Initiator`, evaluated for stranger depth through the types the `Project` resolves.
 - `Block`: Control structure that opens a level of nesting.
 - `Handling`: Mutation, iteration or aggregation applied to a collection field.
 - `Project`: The code an audit may consult to resolve types, ending where external libraries begin.
@@ -52,7 +52,7 @@ Other agents can pick up any of the following isolated workstreams without merge
 - **Also today:** the dependency rules of Workstream B are enforced on Strictly's own code by `depguard` in `.golangci.yml`.
 
 ### Workstream D: Thresholds & Git Diff Filtering (`.strictly.yaml` + `--diff`)
-- **Goal:** Read the thresholds the specifications mention (`max_depth`, `allow_fluent`) from `.strictly.yaml`, and run `strictly check --diff` to audit only modified/staged files in AI agent pre-commit loops.
+- **Goal:** Read the maximum depth of chains and of nesting from `.strictly.yaml`, and run `strictly check --diff` to audit only modified/staged files in AI agent pre-commit loops.
 - **Done already:** discovery and strict decoding of `.strictly.yaml`, `enabled` per axiom, and the level and dedicated types of first-class collections.
 
 ### Workstream E: Remaining Object Calisthenics Rules

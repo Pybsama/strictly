@@ -1,6 +1,8 @@
 package audit_test
 
 import (
+	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/djurnel/strictly/governance/axioms/calisthenics/branching"
@@ -189,5 +191,383 @@ func Shadowed(b *sales.Book, each func(func(b int))) {
 		"app/app.go:13 collection 'Order.Lines' is mutated in 'Reset'",
 		"app/app.go:18 collection 'Book.Orders' is mutated in 'Fresh'",
 		"app/app.go:23 collection 'Book.Orders' is mutated in 'Shadowed'",
+	)
+}
+
+func TestConduct_CollectionsHandedToAnotherFunction(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"stock/stock.go": `package stock
+
+import "sort"
+
+type Items []int
+
+func (i Items) Merge(other Items) Items {
+	for _, item := range other {
+		i = append(i, item)
+	}
+	return i
+}
+
+type Shelf struct {
+	Name  string
+	Goods Items
+	Raw   []int
+}
+
+func (s *Shelf) Absorb(other *Shelf) { s.Goods = s.Goods.Merge(other.Goods) }
+
+func (s *Shelf) Tidy() { order(s.Raw) }
+
+func (s *Shelf) Count() int { return size(s.Raw) }
+
+func (s *Shelf) Keep() { store(s.Raw) }
+
+func (s *Shelf) Deep() { relay(s.Raw) }
+
+func order(values []int) {
+	total(values)
+	sort.Ints(values)
+}
+
+func total(values []int) int {
+	sum := 0
+	for _, value := range values {
+		sum += value
+	}
+	return sum
+}
+
+func size(values []int) int { return len(values) }
+
+var kept []int
+
+func store(values []int) { kept = values }
+
+func relay(values []int) { order(values) }
+`,
+		"audit/audit.go": `package audit
+
+import "example.com/shop/stock"
+
+type Report struct{ lines []int }
+
+func (r *Report) Add(values stock.Items) {
+	for _, value := range values {
+		r.lines = append(r.lines, value)
+	}
+}
+
+func Inspect(shelf *stock.Shelf, report *Report) {
+	report.Add(shelf.Goods)
+	stock.Sum(shelf.Raw)
+}
+`,
+		"stock/sum.go": `package stock
+
+func Sum(values []int) int { return total(values) + len(values) }
+
+func Max(values []int) int {
+	best := 0
+	for _, value := range values {
+		best = max(best, value)
+	}
+	return best
+}
+
+func (s *Shelf) Highest() int { return Max(s.Raw) }
+`,
+	})
+
+	got := conduct(t, root, ".", collections.Axiom)
+	assertViolations(t, got,
+		"audit/audit.go:14 collection 'Shelf.Goods' is iterated in 'Inspect' through 'Add' outside its dedicated type 'Items'",
+		"audit/audit.go:15 collection 'Shelf.Raw' is iterated in 'Inspect' through 'Sum' outside a First-Class Collection",
+		"stock/stock.go:22 collection 'Shelf.Raw' is mutated in 'Tidy' through 'order' outside a First-Class Collection",
+		"stock/stock.go:28 collection 'Shelf.Raw' is mutated in 'Deep' through 'relay' outside a First-Class Collection",
+		"stock/sum.go:13 collection 'Shelf.Raw' is iterated in 'Highest' through 'Max' outside a First-Class Collection",
+	)
+}
+
+func TestConduct_CollectionsBehindGettersIteratorsAndVariables(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"sales/sales.go": `package sales
+
+import (
+	"iter"
+	"slices"
+)
+
+type Line struct{ Price int }
+
+type Order struct {
+	ID    string
+	Lines []Line
+}
+
+type Base struct {
+	Name   string
+	Orders []Order
+}
+
+func (b *Base) Latest() *Order { return &b.Orders[0] }
+
+type Book struct {
+	Base
+	Grid   [][]Order
+	ByDay  map[string][]Order
+	Total  int
+}
+
+func (b *Book) Raw() []Order { return b.Orders }
+
+func (b *Book) Kept() []Order {
+	orders := b.Orders
+	return orders
+}
+
+func (b *Book) Copy() []Order { return slices.Clone(b.Orders) }
+
+func (b *Book) All() iter.Seq[Order] { return slices.Values(b.Copy()) }
+
+func (b *Book) Indexed() iter.Seq2[int, Order] { return slices.All(b.Copy()) }
+
+type Store interface {
+	Book() *Book
+}
+
+var Registry = map[string]Order{}
+
+type Index map[string]Order
+
+var Catalog Index
+
+func (i Index) Add(o Order) { i[o.ID] = o }
+
+func Everything() map[string]Order { return Registry }
+`,
+		"app/app.go": `package app
+
+import "example.com/shop/sales"
+
+func Getter(b *sales.Book) {
+	for range b.Raw() {
+	}
+	kept := b.Kept()
+	clear(kept)
+	for range b.Copy() {
+	}
+}
+
+func Iterators(b *sales.Book) {
+	for o := range b.All() {
+		clear(o.Lines)
+	}
+	for _, o := range b.Indexed() {
+		clear(o.Lines)
+	}
+}
+
+func Nested(b *sales.Book) {
+	for _, row := range b.Grid {
+		for _, o := range row {
+			clear(o.Lines)
+		}
+	}
+	clear(b.ByDay["monday"][0].Lines)
+}
+
+func Promoted(b *sales.Book, s sales.Store) {
+	clear(b.Latest().Lines)
+	clear(s.Book().Latest().Lines)
+}
+
+func Variables(o sales.Order) {
+	sales.Registry[o.ID] = o
+	for range sales.Everything() {
+	}
+	sales.Catalog.Add(o)
+	delete(sales.Catalog, o.ID)
+	_ = sales.Registry[o.ID]
+}
+`,
+		"app/local.go": `package app
+
+var pending []int
+
+func Queue(n int) { pending = append(pending, n) }
+`,
+		"app/drain.go": `package app
+
+func Drain() {
+	for range pending {
+	}
+	_ = len(pending)
+}
+`,
+	})
+
+	got := conduct(t, root, "app", collections.Axiom)
+	assertViolations(t, got,
+		"app/app.go:6 collection 'Base.Orders' is iterated in 'Getter'",
+		"app/app.go:9 collection 'Base.Orders' is mutated in 'Getter'",
+		"app/app.go:16 collection 'Order.Lines' is mutated in 'Iterators'",
+		"app/app.go:19 collection 'Order.Lines' is mutated in 'Iterators'",
+		"app/app.go:24 collection 'Book.Grid' is iterated in 'Nested'",
+		"app/app.go:26 collection 'Order.Lines' is mutated in 'Nested'",
+		"app/app.go:29 collection 'Order.Lines' is mutated in 'Nested'",
+		"app/app.go:33 collection 'Order.Lines' is mutated in 'Promoted'",
+		"app/app.go:34 collection 'Order.Lines' is mutated in 'Promoted'",
+		"app/app.go:38 collection 'Registry' is mutated in 'Variables' outside a First-Class Collection",
+		"app/app.go:39 collection 'Registry' is iterated in 'Variables' outside a First-Class Collection",
+		"app/app.go:42 collection 'Catalog' is mutated in 'Variables' outside its dedicated type 'Index'",
+		"app/drain.go:4 collection 'pending' is iterated in 'Drain' outside a First-Class Collection",
+		"app/local.go:5 collection 'pending' is mutated in 'Queue' outside a First-Class Collection",
+	)
+}
+
+func TestConduct_CollectionsHandedToTheStandardLibrary(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+import (
+	"encoding/json"
+	"maps"
+	"sort"
+	"strings"
+)
+
+type Tags []string
+
+func (t Tags) Line() string { return strings.Join(t, ",") }
+
+type Shelf struct {
+	owner string
+	names []string
+	sizes []int
+	index map[string]int
+	tags  Tags
+}
+
+func (s *Shelf) Order() {
+	sort.Sort(sort.Reverse(sort.IntSlice(s.sizes)))
+	sort.Strings(s.names)
+}
+
+func (s *Shelf) Label() string { return strings.Join(s.names, ", ") }
+
+func (s *Shelf) Snapshot() map[string]int {
+	out := map[string]int{}
+	maps.Copy(out, s.index)
+	return out
+}
+
+func (s *Shelf) Absorb(other map[string]int) { maps.Copy(s.index, other) }
+
+func (s *Shelf) Tagged() string { return s.tags.Line() + strings.Join(s.tags, "|") }
+
+func (s *Shelf) Encoded() ([]byte, error) { return json.Marshal(s.names) }
+
+func arrange(names []string) { sort.Strings(names) }
+
+func (s *Shelf) Arrange() { arrange(s.names) }
+`,
+	})
+
+	got := conduct(t, root, "app", collections.Axiom)
+	assertViolations(t, got,
+		"app/app.go:23 collection 'Shelf.sizes' is mutated in 'Order'",
+		"app/app.go:24 collection 'Shelf.names' is mutated in 'Order'",
+		"app/app.go:27 collection 'Shelf.names' is aggregated in 'Label'",
+		"app/app.go:31 collection 'Shelf.index' is aggregated in 'Snapshot'",
+		"app/app.go:35 collection 'Shelf.index' is mutated in 'Absorb'",
+		"app/app.go:37 collection 'Shelf.tags' is aggregated in 'Tagged'",
+		"app/app.go:43 collection 'Shelf.names' is mutated in 'Arrange' through 'arrange'",
+	)
+}
+
+const chainsSource = `package app
+
+import (
+	"net/http"
+
+	sq "github.com/Masterminds/squirrel"
+)
+
+type Address struct{ City string }
+
+type Profile struct{ Home Address }
+
+type Wallet struct{ balance int }
+
+func (w *Wallet) Balance() int { return w.balance }
+
+type Customer struct {
+	profile Profile
+	wallet  *Wallet
+	query   sq.SelectBuilder
+}
+
+func (c *Customer) Wallet() *Wallet { return c.wallet }
+
+type Order struct{ customer *Customer }
+
+func (o *Order) Customer() *Customer { return o.customer }
+
+func Fields(o *Order, p Profile) (int, string) {
+	city := p.Home.City
+	city = o.customer.profile.Home.City
+	return o.customer.wallet.balance, city
+}
+
+func (c *Customer) Own() int {
+	_ = c.profile.Home.City
+	return c.wallet.balance
+}
+
+func External(resp *http.Response, req *http.Request) string {
+	defer resp.Body.Close()
+	return req.URL.Path
+}
+
+func Builders(c *Customer, q sq.SelectBuilder) {
+	q.Where("a").OrderBy("b").Limit(1)
+	made := sq.Select("id")
+	made.From("t").Where("x").Limit(2)
+	c.query.Where("a").Limit(3)
+}
+
+func Literal() int {
+	return func() *Order { return nil }().Customer().Wallet().Balance()
+}
+
+func Leading(o *Order, resp *http.Response) string {
+	o.customer.query.Where("a").Limit(1)
+	return resp.Request.URL.Query().Get("id")
+}
+`
+
+// guided audits target for one axiom and renders each violation as "file:line guidance".
+func guided(t *testing.T, root, target, axiom string) []string {
+	t.Helper()
+	violations := judge(t, root, target, axiom).Violations()
+	rendered := make([]string, 0, len(violations))
+	for _, v := range violations {
+		rel, _ := filepath.Rel(root, v.At.Path)
+		rendered = append(rendered, fmt.Sprintf("%s:%d %s", filepath.ToSlash(rel), v.At.Line, v.Guidance))
+	}
+	return rendered
+}
+
+func TestConduct_TrainWreckJudgesOnlyWhatIsAskedOfTheProject(t *testing.T) {
+	root := project(t, map[string]string{"go.mod": goMod, "app/app.go": chainsSource})
+	assertViolations(t, guided(t, root, "app", trust.Axiom),
+		"app/app.go:31 don't hand your wallet to strangers: 'o.customer.profile.Home.City' reaches 2 hops deep",
+		"app/app.go:32 don't hand your wallet to strangers: 'o.customer.wallet.balance' reaches 3 hops deep",
+		"app/app.go:53 don't hand your wallet to strangers: 'func.Customer.Wallet.Balance' reaches 3 hops deep",
+		"app/app.go:57 don't hand your wallet to strangers: 'o.customer.query.Where.Limit' reaches 2 hops deep",
 	)
 }

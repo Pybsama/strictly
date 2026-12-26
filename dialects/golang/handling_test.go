@@ -2,6 +2,7 @@ package golang_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,8 @@ package shop
 import (
 	"slices"
 	"sort"
+
+	"example.com/acme/shop"
 )
 
 type Item struct{ Price int }
@@ -217,7 +220,7 @@ func TestInspect_RecordsHandlingsOfFields(t *testing.T) {
 			}`,
 			want: []string{
 				"ITERATION Cart.items", "ITERATION Cart.items", "ITERATION Cart.items",
-				"ITERATION Cart.items", "ITERATION Cart.items", "ITERATION Cart.items",
+				"ITERATION Cart.items", "ITERATION Cart.items", "ITERATION shared.items",
 			},
 		},
 		{
@@ -326,7 +329,6 @@ type Cart struct {
 		t.Errorf("generic receiver: got owner %q, want Stack", got)
 	}
 
-	collection := artifact.Reference{Shape: artifact.ShapeCollection}
 	ofItems := artifact.CollectionOf(artifact.Named("", "Item"))
 	opaque := artifact.Reference{Shape: artifact.ShapeOpaque}
 	want := []struct {
@@ -339,7 +341,7 @@ type Cart struct {
 		{"items", artifact.Named("", "Items"), false},
 		{"direct", ofItems, false},
 		{"pointer", ofItems, false},
-		{"grid", collection, false},
+		{"grid", artifact.CollectionOf(artifact.CollectionOf(artifact.Named("", "int"))), false},
 		{"lookup", artifact.Named("", "Lookup"), false},
 		{"raw", opaque, false},
 		{"text", opaque, false},
@@ -361,5 +363,382 @@ type Cart struct {
 		if got.IsCollection != (w.ref.Shape == artifact.ShapeCollection) {
 			t.Errorf("field %s: IsCollection=%v disagrees with its shape", got.Name, got.IsCollection)
 		}
+	}
+}
+
+// exchangesOf renders what a behavior does to its own parameters ("KIND #position") and the
+// fields it hands over to other functions ("Root.path => callee @position").
+func exchangesOf(t *testing.T, behavior, body string) (intakes, handovers []string) {
+	t.Helper()
+	art, err := golang.Inspect("shop.go", []byte(cartPreamble+body))
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	seen := findBehavior(t, art, behavior)
+	for _, intake := range seen.Intakes {
+		intakes = append(intakes, fmt.Sprintf("%s #%d", intake.Kind, intake.Position))
+	}
+	for _, h := range seen.Handovers {
+		handovers = append(handovers, fmt.Sprintf("%s.%s => %s.%s @%d",
+			rootOf(h.Subject), strings.Join(h.Subject.Path, "."),
+			rootOf(h.Through), strings.Join(h.Through.Path, "."), h.Position))
+	}
+	return intakes, handovers
+}
+
+func TestInspect_RecordsWhatIsDoneToParameters(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{
+			name: "mutation, iteration and aggregation of a parameter",
+			body: `func F(items []Item, prices map[string]int, seen []int) {
+				sort.Slice(items, func(i, j int) bool { return true })
+				for range prices {}
+				_ = slices.Contains(seen, 1)
+			}`,
+			want: []string{"MUTATION #0", "ITERATION #1", "AGGREGATION #2"},
+		},
+		{
+			name: "positions count every name and skip the receiver",
+			body: `func (c *Cart) F(a, b []Item, _ int, last []Item) { clear(b); clear(last) }`,
+			want: []string{"MUTATION #1", "MUTATION #3"},
+		},
+		{
+			name: "element write, append, counted loop and range over len",
+			body: `func F(items []Item, more []Item, counted []Item, sized []Item) {
+				items[0] = Item{}
+				more = append(more, Item{})
+				for i := 0; i < len(counted); i++ {}
+				for range len(sized) {}
+			}`,
+			want: []string{"MUTATION #0", "MUTATION #1", "ITERATION #2", "ITERATION #3"},
+		},
+		{
+			name: "through a pointer, a slice of it and a local alias",
+			body: `func F(p *[]Item, items []Item, aliased []Item) {
+				*p = append(*p, Item{})
+				for range items[1:] {}
+				xs := aliased
+				clear(xs)
+			}`,
+			want: []string{"MUTATION #0", "ITERATION #1", "MUTATION #2"},
+		},
+		{
+			name: "reading, measuring, storing and passing on are not handlings",
+			body: `func (c *Cart) F(items []Item, other []Item) int {
+				c.items = items
+				forward(other)
+				return len(items) + items[0].Price
+			}`,
+			want: nil,
+		},
+		{
+			name: "a name that shadows the parameter is not the parameter",
+			body: `func F(items []Item) {
+				if items := []Item{}; len(items) == 0 { clear(items) }
+				func(items []Item) { clear(items) }(nil)
+			}`,
+			want: nil,
+		},
+		{
+			name: "a parameter that receives something else stops being the parameter",
+			body: `func F(items []Item) { items = nil; clear(items) }`,
+			want: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _ := exchangesOf(t, "F", tt.body)
+			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("got  %v\nwant %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestInspect_RecordsFieldsHandedOver(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{
+			name: "to a function of the package, of another package and to a method",
+			body: `func (c *Cart) F(r Repo) {
+				order(c.items)
+				shop.Order(1, c.prices)
+				r.Save(c.items, c.owner)
+			}`,
+			want: []string{
+				"Cart.items => order(). @0",
+				"Cart.prices => Order(). @1",
+				"Cart.items => Repo.Save() @0",
+				"Cart.owner => Repo.Save() @1",
+			},
+		},
+		{
+			name: "by address, sliced, and to a method of another field",
+			body: `func (o *Order) F(c *Cart) {
+				order(&c.items)
+				order(c.items[1:])
+				o.cart.items.Merge(c.items)
+			}`,
+			want: []string{
+				"Cart.items => order(). @0",
+				"Cart.items => order(). @0",
+				"Cart.items => Order.cart.items.Merge() @0",
+			},
+		},
+		{
+			name: "builtins, calls through variables and non-field arguments hand nothing over",
+			body: `func (c *Cart) F(run func([]Item), local []Item) {
+				_ = len(c.items)
+				run(c.items)
+				order(local)
+				order(c.items[0])
+			}`,
+			want: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, got := exchangesOf(t, "F", tt.body)
+			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("got  %v\nwant %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestInspect_RecordsYieldsForwardsAndPackageVariables(t *testing.T) {
+	src := `package shop
+
+import (
+	"iter"
+
+	"example.com/acme/depot"
+)
+
+type Item struct{ Price int }
+
+type Cart struct {
+	owner string
+	items []Item
+}
+
+type Stock interface {
+	Cart() *Cart
+	Each() iter.Seq[Item]
+	Close()
+}
+
+var (
+	registry = map[string]Item{}
+	shared   = &Cart{}
+	loaded   = depot.Load()
+	limit    int
+)
+
+func (c *Cart) Items() []Item { return c.items }
+
+func (c *Cart) Aliased() []Item {
+	items := c.items
+	return items
+}
+
+func (c *Cart) Copy() []Item { return append([]Item(nil), c.items...) }
+
+func (c *Cart) Later() func() []Item {
+	return func() []Item { return c.items }
+}
+
+func (c *Cart) Pairs() iter.Seq2[string, Item] { return nil }
+
+func Registry() map[string]Item { return registry }
+
+func relay(first int, items []Item, c *Cart) {
+	order(items)
+	c.Take(1, items[1:])
+	depot.Store(&items)
+	order(c.items)
+}
+
+func touch() {
+	for range registry {
+	}
+	clear(elsewhere)
+	clear(depot.Shelf)
+	_ = limit
+}
+`
+	art, err := golang.Inspect("shop.go", []byte(src))
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+
+	t.Run("a function yields the field or variable it returns as it is", func(t *testing.T) {
+		want := map[string]string{
+			"Items": "Cart.items", "Aliased": "Cart.items", "Registry": "registry.",
+			"Copy": ".", "Later": ".", "Pairs": ".",
+		}
+		for name, yielded := range want {
+			access := findBehavior(t, art, name).Yields
+			if got := access.Root.Name + "." + strings.Join(access.Path, "."); got != yielded {
+				t.Errorf("%s: got %q, want %q", name, got, yielded)
+			}
+		}
+	})
+
+	t.Run("a parameter passed on is a forward, a field passed on is a handover", func(t *testing.T) {
+		relay := findBehavior(t, art, "relay")
+		forwards := make([]string, 0, len(relay.Forwards))
+		for _, f := range relay.Forwards {
+			forwards = append(forwards, fmt.Sprintf("#%d => %s.%s @%d", f.Position, rootOf(f.Through), strings.Join(f.Through.Path, "."), f.To))
+		}
+		want := "[#1 => order(). @0 #1 => Cart.Take() @1 #1 => Store(). @0]"
+		if fmt.Sprint(forwards) != want {
+			t.Errorf("got  %v\nwant %s", forwards, want)
+		}
+		if len(relay.Handovers) != 1 || relay.Handovers[0].Subject.Path[0] != "items" {
+			t.Errorf("got handovers %+v, want only Cart.items", relay.Handovers)
+		}
+	})
+
+	t.Run("package variables are declared with their types", func(t *testing.T) {
+		declared := make([]string, 0, len(art.Variables))
+		for _, v := range art.Variables {
+			declared = append(declared, fmt.Sprintf("%s:%s:%s", v.Name, v.Type.Shape, v.Type.Name))
+		}
+		want := "[registry:COLLECTION:Item shared:NAMED:Cart loaded:RESULT:Load limit:NAMED:int]"
+		if fmt.Sprint(declared) != want {
+			t.Errorf("got  %v\nwant %s", declared, want)
+		}
+	})
+
+	t.Run("a handled name stands for the package variable, declared here, elsewhere or imported", func(t *testing.T) {
+		handlings := findBehavior(t, art, "touch").Handlings
+		handled := make([]string, 0, len(handlings))
+		for _, h := range handlings {
+			handled = append(handled, fmt.Sprintf("%s %s %s.%s", h.Kind, h.Subject.Root.Shape, h.Subject.Root.Qualifier, h.Subject.Root.Name))
+		}
+		want := "[ITERATION VARIABLE .registry MUTATION VARIABLE .elsewhere MUTATION VARIABLE depot.Shelf]"
+		if fmt.Sprint(handled) != want {
+			t.Errorf("got  %v\nwant %s", handled, want)
+		}
+	})
+
+	t.Run("an interface declares its methods and iterators say what they deliver", func(t *testing.T) {
+		var stock artifact.TypeSpec
+		for _, spec := range art.Types {
+			if spec.Name == "Stock" {
+				stock = spec
+			}
+		}
+		methods := make([]string, 0, len(stock.Methods))
+		for _, m := range stock.Methods {
+			methods = append(methods, fmt.Sprintf("%s:%s:%s", m.Name, m.Result.Shape, m.Result.Name))
+		}
+		if want := "[Cart:NAMED:Cart Each:SEQUENCE:Item Close::]"; fmt.Sprint(methods) != want {
+			t.Errorf("got  %v\nwant %s", methods, want)
+		}
+		if got := findBehavior(t, art, "Pairs").Result; got != artifact.PairsOf(artifact.Named("", "Item")) {
+			t.Errorf("got %+v, want pairs of Item", got)
+		}
+	})
+}
+
+func TestInspect_RecordsWhatTheToolkitDoesToEachArgument(t *testing.T) {
+	const source = `
+package shop
+
+import (
+	"errors"
+	"maps"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	order "golang.org/x/exp/slices"
+)
+
+type Shelf struct {
+	names  []string
+	sizes  []int
+	failed []error
+	index  map[string]int
+}
+`
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{
+			name: "only the first argument of a mutating function is changed",
+			body: `func (s *Shelf) F(o *Shelf, local map[string]int) {
+				maps.Copy(s.index, o.index)
+				maps.Copy(local, s.index)
+				s.names = slices.Insert(s.names, 0, o.names...)
+			}`,
+			want: []string{
+				"MUTATION Shelf.index", "AGGREGATION Shelf.index", "AGGREGATION Shelf.index",
+				"MUTATION Shelf.names", "AGGREGATION Shelf.names",
+			},
+		},
+		{
+			name: "every collection a reading function receives is read",
+			body: `func (s *Shelf) F(o *Shelf) bool { return slices.Equal(s.names, o.names) }`,
+			want: []string{"AGGREGATION Shelf.names", "AGGREGATION Shelf.names"},
+		},
+		{
+			name: "the wrappers of sort are looked through",
+			body: `func (s *Shelf) F() {
+				sort.Sort(sort.Reverse(sort.IntSlice(s.sizes)))
+				sort.Sort(sort.StringSlice(s.names))
+				_ = sort.IntSlice(s.sizes)
+			}`,
+			want: []string{"MUTATION Shelf.sizes", "MUTATION Shelf.names"},
+		},
+		{
+			name: "Join reads the collection it receives",
+			body: `func (s *Shelf) F() (string, string, error) {
+				return strings.Join(s.names, ","), filepath.Join(s.names...), errors.Join(s.failed...)
+			}`,
+			want: []string{"AGGREGATION Shelf.names", "AGGREGATION Shelf.names", "AGGREGATION Shelf.failed"},
+		},
+		{
+			name: "a package is known by its import path, under the name the file gives it",
+			body: `func (s *Shelf) F() { order.Sort(s.names) }`,
+			want: []string{"MUTATION Shelf.names"},
+		},
+		{
+			name: "other functions of a package that only joins, and shadowed packages, are not followed",
+			body: `func (s *Shelf) F(sort sorter) {
+				_ = strings.Fields(s.names[0])
+				_ = errors.Is(s.failed[0], nil)
+				sort.Sort(s.names)
+			}`,
+			want: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			art, err := golang.Inspect("shelf.go", []byte(source+tt.body))
+			if err != nil {
+				t.Fatalf("unexpected parse error: %v", err)
+			}
+			var got []string
+			for _, h := range findBehavior(t, art, "F").Handlings {
+				got = append(got, fmt.Sprintf("%s %s.%s", h.Kind, rootOf(h.Subject), strings.Join(h.Subject.Path, ".")))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("handlings\n got: %q\nwant: %q", got, tt.want)
+			}
+		})
 	}
 }

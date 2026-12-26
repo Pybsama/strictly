@@ -103,8 +103,9 @@ func (o *outline) conditional(stmt *ast.IfStmt) artifact.Block {
 		return block
 	}
 	block.HasElse = true
-	block.ElseBranch = o.elseBranch(stmt.Else)
-	block.ElseAt = block.ElseBranch.At
+	branch := o.elseBranch(stmt.Else)
+	block.ElseBranch = branch
+	block.ElseAt = branch.At
 	return block
 }
 

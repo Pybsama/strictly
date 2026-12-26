@@ -32,7 +32,7 @@ func assembleProject(
 	}
 	extent.exhaust()
 
-	project := artifact.Assemble(extent.sources)
+	project := extent.project()
 	missing := slices.IndexFunc(dedicated, func(id artifact.Identity) bool { return !project.Declares(id) })
 	if missing >= 0 {
 		return nil, nil, fmt.Errorf("dedicated type %q in %s does not exist in the project", dedicated[missing], charter.FileName)
@@ -102,6 +102,11 @@ func (g *gathered) add(source *artifact.Artifact) {
 	*g = append(*g, source)
 }
 
+// assemble makes a Project out of everything gathered.
+func (g *gathered) assemble() *artifact.Project {
+	return artifact.Assemble(*g)
+}
+
 // unread holds what the Project needed and could not be read.
 type unread []verdict.Omission
 
@@ -117,6 +122,11 @@ type reach struct {
 	pending worklist
 	sources gathered
 	unread  unread
+}
+
+// project assembles the Project out of everything read so far.
+func (r *reach) project() *artifact.Project {
+	return r.sources.assemble()
 }
 
 // hold takes an Artifact inspected as part of the audit target into the Project.

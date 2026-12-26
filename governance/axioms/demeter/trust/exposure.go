@@ -2,7 +2,6 @@ package trust
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 )
@@ -27,7 +26,7 @@ func (e Exposure) Guidance() string {
 func newExposure(chain artifact.Chain, depth, maxAllowed int) Exposure {
 	return Exposure{
 		Axiom:      Axiom,
-		Expression: chain.Initiator + "." + strings.Join(chain.Steps, "."),
+		Expression: chain.Expression(),
 		Depth:      depth,
 		MaxAllowed: maxAllowed,
 		At:         chain.At,

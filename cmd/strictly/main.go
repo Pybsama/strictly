@@ -180,19 +180,19 @@ const incompleteAxiom = "audit/incomplete"
 
 // renderForAgent prints the ultra-compact output: ~15 tokens per line to preserve LLM context window.
 func renderForAgent(v verdict.Verdict, stdout io.Writer) {
-	for _, viol := range v.Violations() {
+	for viol := range v.AllViolations() {
 		fmt.Fprintf(stdout, "%s:%d|%s|%s\n", viol.At.Path, viol.At.Line, viol.Axiom, viol.Guidance)
 	}
-	for _, omitted := range v.Omissions() {
+	for omitted := range v.AllOmissions() {
 		fmt.Fprintf(stdout, "%s:1|%s|not inspected: %s\n", omitted.Path, incompleteAxiom, omitted.Reason)
 	}
 }
 
 func renderForHuman(v verdict.Verdict, elapsed time.Duration, stdout, stderr io.Writer) {
-	for _, viol := range v.Violations() {
+	for viol := range v.AllViolations() {
 		fmt.Fprintf(stdout, "[%s] %s:%d:%d — %s\n", viol.Axiom, viol.At.Path, viol.At.Line, viol.At.Column, viol.Guidance)
 	}
-	for _, omitted := range v.Omissions() {
+	for omitted := range v.AllOmissions() {
 		fmt.Fprintf(stderr, "warning: %s was not inspected: %s\n", omitted.Path, omitted.Reason)
 	}
 	fmt.Fprintln(stdout, summaryOf(v, elapsed))
@@ -204,7 +204,7 @@ func summaryOf(v verdict.Verdict, elapsed time.Duration) string {
 	}
 	if v.IsRejected() {
 		return fmt.Sprintf("\nREJECTED: %d violation(s) across %d artifact(s) in %s.%s",
-			len(v.Violations()), v.InspectedCount(), elapsed, omittedNote(v))
+			v.ViolationCount(), v.InspectedCount(), elapsed, omittedNote(v))
 	}
 	return fmt.Sprintf("INCOMPLETE: 0 violations across %d artifact(s) in %s.%s", v.InspectedCount(), elapsed, omittedNote(v))
 }
@@ -213,7 +213,7 @@ func omittedNote(v verdict.Verdict) string {
 	if v.IsComplete() {
 		return ""
 	}
-	return fmt.Sprintf(" %d file(s) could not be inspected.", len(v.Omissions()))
+	return fmt.Sprintf(" %d file(s) could not be inspected.", v.OmissionCount())
 }
 
 func parseAxiomFilter(raw string) []string {

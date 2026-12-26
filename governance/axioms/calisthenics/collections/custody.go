@@ -44,6 +44,10 @@ func (c Custody) homeOf(possession artifact.Possession) (artifact.Identity, bool
 		return possession.CollectionType(), true
 	}
 	owner := possession.OwnerType()
+	if !possession.IsOwned() {
+		// Uma coleção direta em variável de pacote não pertence a tipo algum.
+		return artifact.Identity{}, false
+	}
 	if possession.Companions() == 0 || c.entrusted[owner] {
 		return owner, true
 	}

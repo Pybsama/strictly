@@ -59,6 +59,7 @@ This codebase strictly enforces **Domain-Driven Design (DDD)**, **Screaming Arch
 ---
 
 ## 4. Spec-Driven Rule Engineering
+- **Project Code Only:** An axiom judges code of the project. External libraries are never read and never judged, and a value whose type lives outside the project is not held to the axiom: what is asked of it follows a design the project does not govern.
 - **No Axiom Without Knowledge:** Never implement an axiom in `governance/axioms/` without first creating its corresponding academic/technical specification in `knowledge/<category>/<axiom-slug>.md` following `knowledge/_template.md`.
 - **Structural Definitions Over Heuristics:**
   - *Fluent Interfaces* are identified structurally when a method returns its own receiver type (`Behavior.OwnerType == Behavior.ReturnType`), NEVER via hardcoded method name prefixes.

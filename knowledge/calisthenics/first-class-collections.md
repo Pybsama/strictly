@@ -32,28 +32,46 @@ references:
   - Field of a Defined Collection type: that type.
   - Direct Collection field of a Dedicated struct: that struct.
   - Direct Collection field of any other struct: none.
+- **Package-level Collection:** a package-level variable that holds a Collection is judged like a field. Its Home is its Defined Collection type when it has one; a Direct Collection held in a package-level variable has no Home.
 - **Handling:** an operation that mutates, iterates or aggregates a field:
-  - *Mutation:* `append(f, ...)`, `f[k] = v`, `f[k] += v`, `f[k]++`, `delete(f, k)`, `clear(f)`, `copy(f, src)`, `f = f[a:b]`, and the mutating functions of `slices`, `maps` and `sort` (`Sort`, `SortFunc`, `Reverse`, `Insert`, `Delete`, `Compact`, `Copy`, ...).
+  - *Mutation:* `append(f, ...)`, `f[k] = v`, `f[k] += v`, `f[k]++`, `delete(f, k)`, `clear(f)`, `copy(f, src)`, `f = f[a:b]`, and passing `f` as the first argument of a mutating function of the Toolkit.
   - *Iteration:* `for ... range f`, `for ... range f[a:b]`, `for range len(f)`, and `for i := 0; i < len(f); i++`.
-  - *Aggregation:* any other function of `slices`, `maps` or `sort` that receives `f` (`Contains`, `Index`, `Max`, `Keys`, ...).
+  - *Aggregation:* passing `f` to any other function of the Toolkit, or to a mutating one in another position (`maps.Copy(dst, f)` reads `f`).
+- **Toolkit:** the functions of the standard library known to walk or change a Collection they receive. They are the only functions outside the Project whose effect on an argument is known:
+
+  | Package | Mutate their first argument | Read the Collections they receive |
+  |---|---|---|
+  | `slices` | `Sort`, `SortFunc`, `SortStableFunc`, `Reverse`, `Insert`, `Delete`, `DeleteFunc`, `Compact`, `CompactFunc`, `Replace`, `Grow`, `Clip`, `AppendSeq` | every other function |
+  | `maps` | `Copy`, `DeleteFunc`, `Insert`, `Clear` | every other function |
+  | `sort` | `Sort`, `Stable`, `Slice`, `SliceStable`, `Strings`, `Ints`, `Float64s` | every other function |
+  | `strings`, `bytes` | none | `Join` |
+  | `errors`, `path`, `path/filepath` | none | `Join` |
+
+  `golang.org/x/exp/slices` and `golang.org/x/exp/maps` are read as `slices` and `maps`. The wrappers of `sort` (`sort.IntSlice(f)`, `sort.StringSlice(f)`, `sort.Float64Slice(f)`, `sort.Reverse(...)`) are looked through and are not Handlings on their own: `sort.Sort(sort.Reverse(sort.IntSlice(f)))` mutates `f`. A package is recognized by its import path, under whatever name the file imports it.
+
+- **Handover:** passing a field as an argument to a function or method declared in the Project (`sortItems(c.items)`, `report.Add(c.items)`). When the callee applies a Handling to the parameter that receives the field, the Handover counts as that Handling, performed by the callee: by its receiver type when it is a method, by nobody when it is a package-level function. A callee that passes the parameter on to another function hands it over in turn, and whoever finally handles it is the performer.
+- **Yield:** a function or method that returns a Collection field or a Package-level Collection as it is (`func (c *Cart) Items() []Item { return c.items }`) yields it. The result of the call stands for the Collection itself, so handling the result is handling the Collection: `for _, i := range c.Items()` iterates `Cart.items`. Returning a copy (`slices.Clone(c.items)`) yields nothing.
 
 ### 2.2 Default level (`level: default`)
-1. For each `Behavior`, take its `Handling` list. Each Handling names a subject: where a value comes from (the type of a variable, or the function that returned it) and a path of steps that ends at a field (`c.items`, `order.cart.items`). A step is a field name, an element of a Collection (`orders[i]`, a `range` variable) or the result of a method (`repo.Cart()`).
-2. Resolve the subject through the `Project`, one step at a time: a field must belong to the struct reached so far, an element must come from a Collection whose element type is declared in the Project, and a method must be declared on the type reached so far. A subject that cannot be resolved is skipped.
+1. For each `Behavior`, take its `Handling` list. Each Handling names a subject: where a value comes from (the type of a variable, a package-level variable, or the function that returned it) and a path of steps (`c.items`, `order.cart.items`, `c.Items()`). A step is a field name, an element of a Collection (`orders[i]`, a `range` variable) or the result of a method (`repo.Cart()`). The subject ends at a field, at a Package-level Collection or at a call that yields one of them.
+2. Resolve the subject through the `Project`, one step at a time: a field must belong to the struct reached so far, an element must come from a Collection whose element type is declared in the Project, and a method must be declared on the type reached so far, on a type it embeds or, for its result, on an interface of the Project. A subject that cannot be resolved is skipped.
 3. If the final field is not a Collection, skip it.
 4. **Violation Condition:** the field is a Collection and the Behavior is not a method of the field's Home. Report at the Handling's location.
+5. For each Handover of the `Behavior`, resolve the callee and the field through the `Project`, and follow the parameter through every function it is passed on to. **Violation Condition:** the field is a Collection, and some function along the way handles the parameter that receives it without being a method of the field's Home. Report once at the call, naming the callee, with the strongest such Handling (mutation, then iteration, then aggregation). `a.items.Merge(b.items)` is compliant when `Merge` is a method of the Home of `b.items`.
 
 ### 2.3 Restrictive level (`level: restrictive`)
 Apply the default level, and additionally:
-5. For each struct in the audited `Artifact`, **Violation Condition:** the struct has a Direct Collection field and more than one field. Report at the field's location, whether or not the Collection is handled anywhere. A struct declared in `dedicated` and a transport struct are not exempt.
+6. For each struct in the audited `Artifact`, **Violation Condition:** the struct has a Direct Collection field and more than one field. Report at the field's location, whether or not the Collection is handled anywhere. A struct declared in `dedicated` and a transport struct are not exempt.
 
 ### 2.4 Resolution
 - Type declarations are resolved across files and packages of the Project by import path and type name. Packages outside the audit target are read when the target depends on them. External libraries are never read: a type that lives outside the Project is unresolved and is not treated as a Collection.
 - Variable types are inferred syntactically within one function: the receiver, parameters, named results, `var x T`, `x := T{}`, `x := &T{}`, `x := new(T)`, `x := make(T, n)`, and package-level variables declared in the same file.
 - Simple local aliases are followed: after `items := c.items`, `p := &c.items` or `cart := o.cart`, operations on `items`, `*p` or `cart.items` count as operations on the original field. An alias ends when the variable is assigned something else.
-- **Elements:** the value variable of a `range`, an indexed element (`orders[i]`) and a map lookup (`v, ok := byName[k]`) stand for an element of the Collection, whether it is a field, a variable or a parameter. `for _, o := range orders { o.lines = append(o.lines, l) }` handles `Order.lines`.
+- **Elements:** the value variable of a `range`, an indexed element (`orders[i]`) and a map lookup (`v, ok := byName[k]`) stand for an element of the Collection, whether it is a field, a variable or a parameter. `for _, o := range orders { o.lines = append(o.lines, l) }` handles `Order.lines`. A Collection of Collections is followed level by level (`[][]Order`, `map[string][]Order`).
+- **Iterators:** a `range` over a function that returns `iter.Seq[T]` gives its variable the type `T`, and over `iter.Seq2[K, V]` gives its second variable the type `V`.
 - **Results:** a call stands for what it returns, taken from the declaration of the function or method in the Project: `repo.Cart().items`, `cart := load()`, `cart, err := repo.Find()` (the first result). A conversion (`Cart(x)`) stands for the type it converts to.
 - **Scopes:** a name declared inside a block, a statement header or a function literal shadows the outer name only until that scope ends. An assignment (`=`) inside a block or a closure changes the outer variable.
+- **Parameters:** inside the callee of a Handover, the parameter is followed like a field: through slicing, pointers and local aliases (`xs := items`), within lexical scope. A parameter passed on to another function of the Project is followed there too, up to 8 calls deep.
 - **Complexity:** $O(N)$ over the nodes of each audited file, plus one read of each Project package the target depends on.
 
 ## 3. Known Exceptions & False Positives (Edge Cases)
@@ -63,14 +81,15 @@ These **MUST NOT** trigger a violation:
 - **Initialization and replacement:** composite literals (`Cart{items: xs}`), `f = nil`, `f = make(...)`, `f = []T{}` and `f = other`.
 - **Delegation:** calling a method on the field (`c.items.Add(x)`) is the intended design.
 - **Raw text:** `[]byte`, `[]rune` and arrays of them.
-- **Handing the field over whole:** returning `f` or passing it to a function outside `slices`, `maps` and `sort`.
+- **Handing the field over whole:** returning `f`, or passing it to a function that does not handle it: one that only stores it, measures it, reads it by index or passes it on.
 
 Known blind spots, by design of the syntactic analysis:
-- A Collection reached through a variable whose type is not written in the function is not resolved: the result of a call through a function value, a channel receive, a type assertion, the variable of a `range` over an iterator function, or a Collection of Collections (`[][]Order`).
-- The result of a method is resolved only when the method is declared on the type itself: methods promoted from an embedded type, methods of an interface and methods of generic instantiations are not followed.
-- Manipulation inside an auxiliary function that receives the Collection as an argument is not traced.
+- A Collection reached through a variable whose type is not written in the function is not resolved: the result of a call through a function value, a channel receive, a type assertion, or the variable of a `range` over an iterator that is not written as `iter.Seq` or `iter.Seq2`.
+- A value whose type is a type parameter is not resolved: in `Stack[Order]`, the methods of `Stack` are followed, but what `Pop() T` returns is not known to be an `Order`.
+- A Handover is followed only into the Project and the Toolkit: any other function of the standard library or of an external library (`json.Marshal(c.items)`, `fmt.Println(c.items)`), a call through a function value and a method of an interface are not followed, because what they do to the parameter is not known. A conversion to a type of the Project (`sort.Sort(byPrice(c.items))`) is not looked through. A field handed over inside a struct (`process(c)`) is judged where the callee handles `c.items`, not at the call.
+- A Yield is recognized when the function returns the field or the variable directly or through a local alias. A Collection that leaves through another route (stored in a struct that is returned, sent on a channel, captured by a returned closure) is not followed.
 - Package-level functions, including constructors, are not methods of the Home: build the Collection with a composite literal or a method.
-- Collections held in local variables and parameters are out of scope; the axiom judges fields.
+- Collections held in local variables and parameters are out of scope; the axiom judges fields and package-level variables.
 
 ## 4. Configuration Parameters
 Configured in `.strictly.yaml` under `axioms`:

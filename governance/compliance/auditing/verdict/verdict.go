@@ -1,6 +1,11 @@
 // Package verdict holds the final judgment of an Audit.
 package verdict
 
+import (
+	"iter"
+	"slices"
+)
+
 // Location is the place in the source where a Violation occurs.
 type Location struct {
 	Path   string
@@ -27,13 +32,13 @@ type Omission struct {
 // or incomplete with Omissions.
 type Verdict struct {
 	inspected  int
-	violations []Violation
-	omissions  []Omission
+	violations violations
+	omissions  omissions
 }
 
 // Issue builds the Verdict of an Audit from what it inspected, found and left out.
-func Issue(inspected int, violations []Violation, omissions []Omission) Verdict {
-	return Verdict{inspected: inspected, violations: violations, omissions: omissions}
+func Issue(inspected int, found []Violation, omitted []Omission) Verdict {
+	return Verdict{inspected: inspected, violations: found, omissions: omitted}
 }
 
 // IsApproved reports whether everything was inspected and nothing was found.
@@ -48,8 +53,34 @@ func (v Verdict) IsComplete() bool { return len(v.omissions) == 0 }
 // InspectedCount is the number of target files that were actually inspected.
 func (v Verdict) InspectedCount() int { return v.inspected }
 
-// Violations returns what the Audit found, sorted by location.
-func (v Verdict) Violations() []Violation { return v.violations }
+// Violations returns a copy of what the Audit found, sorted by location.
+func (v Verdict) Violations() []Violation { return v.violations.copy() }
 
-// Omissions returns the files the Audit could not inspect.
-func (v Verdict) Omissions() []Omission { return v.omissions }
+// AllViolations walks what the Audit found, sorted by location.
+func (v Verdict) AllViolations() iter.Seq[Violation] { return v.violations.all() }
+
+// ViolationCount is the number of violations the Audit found.
+func (v Verdict) ViolationCount() int { return len(v.violations) }
+
+// Omissions returns a copy of the list of files the Audit could not inspect.
+func (v Verdict) Omissions() []Omission { return v.omissions.copy() }
+
+// AllOmissions walks the files the Audit could not inspect.
+func (v Verdict) AllOmissions() iter.Seq[Omission] { return v.omissions.all() }
+
+// OmissionCount is the number of files the Audit could not inspect.
+func (v Verdict) OmissionCount() int { return len(v.omissions) }
+
+// violations are the violations of a Verdict, in the order they are reported.
+type violations []Violation
+
+func (v violations) all() iter.Seq[Violation] { return slices.Values(v) }
+
+func (v violations) copy() []Violation { return slices.Clone(v) }
+
+// omissions are the omissions of a Verdict, in the order they are reported.
+type omissions []Omission
+
+func (o omissions) all() iter.Seq[Omission] { return slices.Values(o) }
+
+func (o omissions) copy() []Omission { return slices.Clone(o) }

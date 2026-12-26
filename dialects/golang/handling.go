@@ -4,19 +4,9 @@ import (
 	"go/ast"
 	"go/token"
 	"maps"
-	"slices"
 
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 )
-
-// mutatingTools lists the functions of slices, maps and sort that change the collection they receive.
-// Every other function of those packages counts as an aggregation.
-var mutatingTools = map[string]bool{
-	"Sort": true, "SortFunc": true, "SortStableFunc": true, "Stable": true,
-	"Slice": true, "SliceStable": true, "Strings": true, "Ints": true, "Float64s": true,
-	"Reverse": true, "Insert": true, "Delete": true, "DeleteFunc": true,
-	"Compact": true, "CompactFunc": true, "Replace": true, "Grow": true, "Clip": true, "Copy": true,
-}
 
 // mutatingBuiltins are the builtins that change the collection given as their first argument.
 var mutatingBuiltins = map[string]bool{"append": true, "delete": true, "clear": true, "copy": true}
@@ -29,11 +19,15 @@ var builtins = map[string]bool{
 	"panic": true, "print": true, "println": true, "real": true, "recover": true,
 }
 
+// predeclared are the predeclared values of Go, which no package declares.
+var predeclared = map[string]bool{"nil": true, "true": true, "false": true, "iota": true, "_": true}
+
 // binding is what a name stands for: a value of known type, a field reached from one,
 // or nothing that can be traced.
 type binding struct {
-	access artifact.Access
-	known  bool
+	access   artifact.Access
+	known    bool
+	argument int // 1-based position when the name stands for a parameter of the function; 0 otherwise
 }
 
 func standingFor(access artifact.Access) binding {
@@ -73,9 +67,14 @@ func (s scopes) frameOf(name string) (frame, bool) {
 	return s[:len(s)-1].frameOf(name)
 }
 
-func (s scopes) lookup(name string) (artifact.Access, bool) {
+// held returns what a name stands for; the zero binding when nothing declares it.
+func (s scopes) held(name string) binding {
 	declaring, _ := s.frameOf(name)
-	held := declaring[name]
+	return declaring[name]
+}
+
+func (s scopes) lookup(name string) (artifact.Access, bool) {
+	held := s.held(name)
 	return held.access, held.known
 }
 
@@ -120,6 +119,34 @@ func (n *nesting) pop() bool {
 	return opened
 }
 
+// absorbed collects what one function does to its own parameters.
+type absorbed []artifact.Intake
+
+func (a *absorbed) record(intake artifact.Intake) {
+	*a = append(*a, intake)
+}
+
+// passed collects the parameters one function passes on to other functions.
+type passed []artifact.Forward
+
+func (p *passed) record(forward artifact.Forward) {
+	*p = append(*p, forward)
+}
+
+// declared collects the package-level variables of a file.
+type declared []artifact.VariableSpec
+
+func (d *declared) record(variable artifact.VariableSpec) {
+	*d = append(*d, variable)
+}
+
+// delivered collects the fields one function hands over to other functions.
+type delivered []artifact.Handover
+
+func (d *delivered) record(handover artifact.Handover) {
+	*d = append(*d, handover)
+}
+
 // testimony collects the Handlings observed in one function.
 type testimony []artifact.Handling
 
@@ -127,49 +154,67 @@ func (t *testimony) record(handling artifact.Handling) {
 	*t = append(*t, handling)
 }
 
-// toolkits holds the local names under which slices, maps and sort are imported in a file.
-type toolkits map[string]bool
-
-func (t toolkits) admit(imported artifact.Import) {
-	if imported.Path != "slices" && imported.Path != "maps" && imported.Path != "sort" {
-		return
-	}
-	if imported.Alias != "" {
-		t[imported.Alias] = true
-		return
-	}
-	t[imported.Path] = true
-}
-
-// scope is what every function of a file starts out knowing: package-level variables and toolkits.
+// scope is what every function of a file starts out knowing: the package-level variables,
+// the imported packages and, among them, the toolkits.
 type scope struct {
-	globals  frame
-	toolkits toolkits
+	globals   frame
+	packages  map[string]bool
+	toolkits  toolkits
+	variables artifact.Variables
 }
 
-func surveyScope(file *ast.File) scope {
+func surveyScope(fset *token.FileSet, path string, file *ast.File, packages map[string]bool) scope {
 	kits := toolkits{}
 	for _, imported := range extractImports(file) {
 		kits.admit(imported)
 	}
-	survey := &witness{known: scopes{frame{}}, toolkits: kits}
+	survey := &witness{fset: fset, path: path, known: scopes{frame{}}, packages: packages, toolkits: kits, surveying: true}
 	for _, decl := range file.Decls {
 		survey.admitDeclaration(decl)
 	}
-	return scope{globals: survey.known[0], toolkits: kits}
+	return scope{
+		globals:   survey.known[0],
+		packages:  packages,
+		toolkits:  kits,
+		variables: artifact.Variables(survey.variables),
+	}
 }
 
-// handlingsIn reports every collection-style operation a function applies to a field.
-func (s scope) handlingsIn(fset *token.FileSet, path string, fn *ast.FuncDecl) artifact.Handlings {
+// observed is what a function does with collections: to fields, to its own parameters,
+// and by handing fields over to other functions.
+type observed struct {
+	handlings artifact.Handlings
+	intakes   artifact.Intakes
+	handovers artifact.Handovers
+	forwards  artifact.Forwards
+	yields    artifact.Access
+	origins   origins
+}
+
+// observe reports every collection-style operation of a function.
+func (s scope) observe(fset *token.FileSet, path string, fn *ast.FuncDecl) observed {
 	if fn.Body == nil {
-		return nil
+		return observed{}
 	}
-	w := &witness{fset: fset, path: path, known: scopes{s.globals.clone(), frame{}}, toolkits: s.toolkits}
+	w := &witness{
+		fset: fset, path: path,
+		known:    scopes{s.globals.clone(), frame{}},
+		packages: s.packages,
+		toolkits: s.toolkits,
+		origins:  origins{},
+	}
 	w.admitFields(fn.Recv)
-	w.admitFields(fn.Type.Params)
+	w.admitParameters(fn.Type.Params)
 	w.admitFields(fn.Type.Results)
 	ast.Inspect(fn.Body, w.visit)
-	return artifact.Handlings(w.handlings)
+	return observed{
+		handlings: artifact.Handlings(w.handlings),
+		intakes:   artifact.Intakes(w.intakes),
+		handovers: artifact.Handovers(w.handovers),
+		forwards:  artifact.Forwards(w.forwards),
+		yields:    w.yields,
+		origins:   w.origins,
+	}
 }
 
 // witness walks one function body in source order, following simple aliases,
@@ -179,8 +224,17 @@ type witness struct {
 	path      string
 	known     scopes
 	walked    nesting
+	packages  map[string]bool // Local names of the imported packages
 	toolkits  toolkits
 	handlings testimony
+	intakes   absorbed
+	handovers delivered
+	forwards  passed
+	yields    artifact.Access
+	variables declared
+	origins   origins // What each name, call and literal stands for where it is written
+	surveying bool    // Walking the package-level declarations, where a var is a package variable
+	closures  int     // Function literals currently open; their returns are not the function's
 }
 
 // visit keeps the lexical scopes in step with the walk: ast.Inspect announces the end of a node
@@ -239,19 +293,96 @@ func (w *witness) observe(node ast.Node) bool {
 		w.countedLoop(n)
 	case *ast.CallExpr:
 		w.call(n)
+	case *ast.ReturnStmt:
+		w.yield(n)
 	case *ast.FuncLit:
-		w.admitFields(n.Type.Params)
+		w.enclose(n)
+		return false
+	case *ast.Ident, *ast.CompositeLit:
+		w.mark(n.(ast.Expr))
 	}
 	return true
 }
 
-func (w *witness) note(kind artifact.HandlingKind, subject artifact.Access, pos token.Pos) {
-	handling := artifact.Handling{Kind: kind, Subject: subject}
-	if w.fset != nil {
-		at := w.fset.Position(pos)
-		handling.At = artifact.Location{Path: w.path, Line: at.Line, Column: at.Column}
+// mark remembers what an expression stands for at this point of the function, so that a chain
+// that starts at it knows the type its first hop is asked of.
+func (w *witness) mark(expr ast.Expr) {
+	if w.origins == nil {
+		return
 	}
-	w.handlings.record(handling)
+	if stood, known := w.standsFor(expr); known {
+		w.origins.note(expr, stood)
+	}
+}
+
+func (w *witness) standsFor(expr ast.Expr) (artifact.Access, bool) {
+	if literal, isLiteral := expr.(*ast.CompositeLit); isLiteral {
+		built, known := constructedType(literal)
+		return artifact.Access{Root: built}, known
+	}
+	return w.access(expr)
+}
+
+// enclose walks a function literal as part of the function that holds it, except for its
+// returns, which are the literal's own.
+func (w *witness) enclose(literal *ast.FuncLit) {
+	w.admitFields(literal.Type.Params)
+	w.closures++
+	ast.Inspect(literal.Body, w.visit)
+	w.closures--
+}
+
+// yield records the field or package variable a function returns as it is. The first such
+// return is the one remembered; a returned copy resolves to nothing and yields nothing.
+func (w *witness) yield(stmt *ast.ReturnStmt) {
+	if w.closures > 0 || len(stmt.Results) == 0 || w.yields.IsSubject() {
+		return
+	}
+	if returned, known := w.access(stmt.Results[0]); known && returned.IsSubject() {
+		w.yields = returned
+	}
+}
+
+func (w *witness) note(kind artifact.HandlingKind, subject artifact.Access, pos token.Pos) {
+	w.handlings.record(artifact.Handling{Kind: kind, Subject: subject, At: w.at(pos)})
+}
+
+func (w *witness) at(pos token.Pos) artifact.Location {
+	if w.fset == nil {
+		return artifact.Location{}
+	}
+	position := w.fset.Position(pos)
+	return artifact.Location{Path: w.path, Line: position.Line, Column: position.Column}
+}
+
+// handle records an operation applied to an expression, when the expression is a field or a
+// parameter of the function. It reports whether there was something to record.
+func (w *witness) handle(kind artifact.HandlingKind, expr ast.Expr, pos token.Pos) bool {
+	if subject, found := w.subject(expr); found {
+		w.note(kind, subject, pos)
+		return true
+	}
+	return w.absorb(kind, expr)
+}
+
+// absorb records an operation applied to a parameter itself, through slicing, pointers and
+// aliases. The caller that passes a field in that position is the one that answers for it.
+func (w *witness) absorb(kind artifact.HandlingKind, expr ast.Expr) bool {
+	argument := w.argument(expr)
+	if argument == 0 {
+		return false
+	}
+	w.intakes.record(artifact.Intake{Position: argument - 1, Kind: kind})
+	return true
+}
+
+// argument returns the 1-based position of the parameter an expression stands for, or 0.
+func (w *witness) argument(expr ast.Expr) int {
+	name, isName := unwrapped(expr).(*ast.Ident)
+	if !isName {
+		return 0
+	}
+	return w.known.held(name.Name).argument
 }
 
 // --- Variables: what each name stands for ---
@@ -263,6 +394,26 @@ func (w *witness) admitFields(list *ast.FieldList) {
 	for _, field := range list.List {
 		w.admitField(field)
 	}
+}
+
+// admitParameters declares the parameters of the function, each with its position.
+// A parameter without a name still takes a position.
+func (w *witness) admitParameters(list *ast.FieldList) {
+	position := 0
+	for _, field := range list.List {
+		position = w.admitParameter(field, position)
+	}
+}
+
+// admitParameter declares the names of one parameter declaration (a, b T) and returns the
+// position after them.
+func (w *witness) admitParameter(field *ast.Field, position int) int {
+	held := typed(referenceOf(field.Type))
+	for offset, name := range field.Names {
+		held.argument = position + offset + 1
+		w.known.declare(name.Name, held)
+	}
+	return position + max(len(field.Names), 1)
 }
 
 func (w *witness) admitField(field *ast.Field) {
@@ -295,8 +446,28 @@ func (w *witness) admitVariables(spec *ast.ValueSpec) {
 		ast.Inspect(value, w.visit)
 	}
 	for i, name := range spec.Names {
-		w.known.declare(name.Name, w.variable(spec, i))
+		w.admitVariable(name, w.variable(spec, i))
 	}
+}
+
+// admitVariable declares one name of a var declaration. A package-level variable is recorded
+// with its type and stands for itself, so the Project can tell which variable is handled.
+func (w *witness) admitVariable(name *ast.Ident, held binding) {
+	if !w.surveying || name.Name == "_" {
+		w.known.declare(name.Name, held)
+		return
+	}
+	w.variables.record(artifact.VariableSpec{Name: name.Name, Type: typeOf(held), At: w.at(name.Pos())})
+	w.known.declare(name.Name, standingFor(artifact.Access{Root: artifact.Variable("", name.Name)}))
+}
+
+// typeOf is the type a binding gives a variable: known only when the variable stands for a whole
+// value, not for a field reached from one.
+func typeOf(held binding) artifact.Reference {
+	if !held.known || len(held.access.Path) > 0 {
+		return artifact.Reference{Shape: artifact.ShapeOpaque}
+	}
+	return held.access.Root
 }
 
 // variable is what the i-th name of a var declaration stands for.
@@ -312,6 +483,9 @@ func (w *witness) variable(spec *ast.ValueSpec, index int) binding {
 
 // valued is what a name stands for after it receives a value.
 func (w *witness) valued(name string, value ast.Expr) binding {
+	if w.argument(value) > 0 {
+		return w.known.held(unwrapped(value).(*ast.Ident).Name)
+	}
 	if access, ok := w.access(value); ok {
 		return standingFor(access)
 	}
@@ -319,8 +493,7 @@ func (w *witness) valued(name string, value ast.Expr) binding {
 		return standingFor(artifact.Access{Root: ref})
 	}
 	if derivesFrom(name, value) {
-		access, known := w.known.lookup(name)
-		return binding{access: access, known: known}
+		return w.known.held(name)
 	}
 	return binding{}
 }
@@ -342,7 +515,7 @@ func (w *witness) access(expr ast.Expr) (artifact.Access, bool) {
 	case *ast.UnaryExpr:
 		return w.addressed(e)
 	case *ast.Ident:
-		return w.known.lookup(e.Name)
+		return w.named(e)
 	case *ast.SelectorExpr:
 		return w.selected(e)
 	case *ast.IndexExpr:
@@ -353,6 +526,18 @@ func (w *witness) access(expr ast.Expr) (artifact.Access, bool) {
 	return artifact.Access{}, false
 }
 
+// named resolves a name. One that nothing in the function or the file declares, and that is
+// not an imported package, may be a package-level variable declared in another file.
+func (w *witness) named(name *ast.Ident) (artifact.Access, bool) {
+	if _, declaredHere := w.known.frameOf(name.Name); declaredHere {
+		return w.known.lookup(name.Name)
+	}
+	if w.packages[name.Name] || builtins[name.Name] || predeclared[name.Name] {
+		return artifact.Access{}, false
+	}
+	return artifact.Access{Root: artifact.Variable("", name.Name)}, true
+}
+
 func (w *witness) addressed(e *ast.UnaryExpr) (artifact.Access, bool) {
 	if e.Op != token.AND {
 		return artifact.Access{}, false
@@ -361,11 +546,19 @@ func (w *witness) addressed(e *ast.UnaryExpr) (artifact.Access, bool) {
 }
 
 func (w *witness) selected(e *ast.SelectorExpr) (artifact.Access, bool) {
-	base, known := w.access(e.X)
-	if !known {
-		return artifact.Access{}, false
+	if base, known := w.access(e.X); known {
+		return base.Reaching(e.Sel.Name), true
 	}
-	return base.Reaching(e.Sel.Name), true
+	if pkg, ok := e.X.(*ast.Ident); ok && w.imports(pkg.Name) {
+		return artifact.Access{Root: artifact.Variable(pkg.Name, e.Sel.Name)}, true
+	}
+	return artifact.Access{}, false
+}
+
+// imports reports whether a name is an imported package, and not a variable that shadows it.
+func (w *witness) imports(name string) bool {
+	_, shadowed := w.known.frameOf(name)
+	return w.packages[name] && !shadowed
 }
 
 // indexed resolves f[i] to an element of f.
@@ -410,19 +603,20 @@ func (w *witness) returnedByMember(fun *ast.SelectorExpr) (artifact.Access, bool
 	return artifact.Access{Root: artifact.Result(pkg.Name, fun.Sel.Name)}, true
 }
 
-// subject resolves an expression to a field, looking through slicing (f[a:b]).
+// subject resolves an expression to what may hold a collection (a field, a package variable or
+// the result of a call), looking through slicing (f[a:b]).
 func (w *witness) subject(expr ast.Expr) (artifact.Access, bool) {
 	access, known := w.access(unsliced(expr))
-	return access, known && access.ReachesField()
+	return access, known && access.IsSubject()
 }
 
-// measured resolves len(f) to the field f.
-func (w *witness) measured(expr ast.Expr) (artifact.Access, bool) {
+// handleMeasured records an iteration over what len(...) measures: for range len(f).
+func (w *witness) handleMeasured(expr ast.Expr, pos token.Pos) bool {
 	call, ok := expr.(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 || !callsBuiltin(call, "len") {
-		return artifact.Access{}, false
+		return false
 	}
-	return w.subject(call.Args[0])
+	return w.handle(artifact.HandlingIteration, call.Args[0], pos)
 }
 
 // --- Statements and calls: what is done to a field ---
@@ -472,9 +666,7 @@ func (w *witness) noteElementWrite(target ast.Expr) {
 	if !ok {
 		return
 	}
-	if subject, found := w.subject(unindexed(index.X)); found {
-		w.note(artifact.HandlingMutation, subject, target.Pos())
-	}
+	w.handle(artifact.HandlingMutation, unindexed(index.X), target.Pos())
 }
 
 // noteTruncation records f = f[a:b], the idiom for dropping elements in place.
@@ -495,18 +687,14 @@ func (w *witness) noteTruncation(target, value ast.Expr) {
 // rangeOver records the iteration of a field and learns what the loop variables stand for:
 // the value variable is an element of the collection being ranged over.
 func (w *witness) rangeOver(stmt *ast.RangeStmt) {
-	subject, found := w.subject(stmt.X)
-	if !found {
-		subject, found = w.measured(stmt.X)
-	}
-	if found {
-		w.note(artifact.HandlingIteration, subject, stmt.For)
+	if !w.handle(artifact.HandlingIteration, stmt.X, stmt.For) {
+		w.handleMeasured(stmt.X, stmt.For)
 	}
 	if stmt.Tok != token.DEFINE && stmt.Tok != token.ASSIGN {
 		return
 	}
 	declares := stmt.Tok == token.DEFINE
-	w.giveLoopVariable(stmt.Key, binding{}, declares)
+	w.giveLoopVariable(stmt.Key, w.leadingOf(stmt.X), declares)
 	w.giveLoopVariable(stmt.Value, w.elementOf(stmt.X), declares)
 }
 
@@ -525,6 +713,16 @@ func (w *witness) elementOf(ranged ast.Expr) binding {
 	return standingFor(collection.Element())
 }
 
+// leadingOf is what the first variable of a range stands for: the element, when the range is
+// over an iterator that delivers one value at a time. The Project tells that case apart.
+func (w *witness) leadingOf(ranged ast.Expr) binding {
+	source, known := w.access(unsliced(ranged))
+	if !known {
+		return binding{}
+	}
+	return standingFor(source.Leading())
+}
+
 // countedLoop records for i := 0; i < len(f); i++.
 func (w *witness) countedLoop(stmt *ast.ForStmt) {
 	if stmt.Cond == nil {
@@ -536,58 +734,86 @@ func (w *witness) countedLoop(stmt *ast.ForStmt) {
 		if !ok || noted {
 			return !noted
 		}
-		subject, found := w.measured(expr)
-		if found {
-			w.note(artifact.HandlingIteration, subject, stmt.For)
-			noted = true
-		}
+		noted = w.handleMeasured(expr, stmt.For)
 		return !noted
 	})
 }
 
 func (w *witness) call(call *ast.CallExpr) {
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
+	w.mark(call)
+	w.handOver(call)
+	if fun, ok := call.Fun.(*ast.Ident); ok {
 		w.builtinCall(fun.Name, call)
-	case *ast.SelectorExpr:
-		w.toolkitCall(fun, call)
+		return
 	}
+	w.toolkitCall(call)
+}
+
+// handOver records each field passed as an argument to a call that may be resolved to a
+// function or method of the Project.
+func (w *witness) handOver(call *ast.CallExpr) {
+	through, traceable := w.returned(call)
+	if !traceable {
+		return
+	}
+	for position, arg := range call.Args {
+		w.handOverArgument(through, position, arg)
+	}
+}
+
+func (w *witness) handOverArgument(through artifact.Access, position int, arg ast.Expr) {
+	if argument := w.argument(arg); argument > 0 {
+		w.forwards.record(artifact.Forward{Position: argument - 1, Through: through, To: position})
+		return
+	}
+	subject, isField := w.subject(arg)
+	if !isField {
+		return
+	}
+	w.handovers.record(artifact.Handover{Subject: subject, Through: through, Position: position, At: w.at(arg.Pos())})
 }
 
 func (w *witness) builtinCall(name string, call *ast.CallExpr) {
 	if !mutatingBuiltins[name] || len(call.Args) == 0 {
 		return
 	}
-	if subject, found := w.subject(call.Args[0]); found {
-		w.note(artifact.HandlingMutation, subject, call.Pos())
+	w.handle(artifact.HandlingMutation, call.Args[0], call.Pos())
+}
+
+// toolkitCall records what a function of a toolkit does to each Collection it receives.
+func (w *witness) toolkitCall(call *ast.CallExpr) {
+	kit, function := w.tool(call.Fun)
+	if !kit.handles(function) {
+		return
+	}
+	for position, arg := range call.Args {
+		w.handle(kit.kindAt(function, position), w.behind(arg), call.Pos())
 	}
 }
 
-func (w *witness) toolkitCall(fun *ast.SelectorExpr, call *ast.CallExpr) {
-	pkg, ok := fun.X.(*ast.Ident)
-	if !ok || !w.toolkits[pkg.Name] {
-		return
+// tool resolves what a call names to a function of a toolkit; to the empty toolkit otherwise.
+func (w *witness) tool(fun ast.Expr) (toolkit, string) {
+	selector, ok := fun.(*ast.SelectorExpr)
+	if !ok {
+		return toolkit{}, ""
 	}
-	if _, shadowed := w.known.frameOf(pkg.Name); shadowed {
-		return
+	pkg, ok := selector.X.(*ast.Ident)
+	if !ok || !w.imports(pkg.Name) {
+		return toolkit{}, ""
 	}
-	kind := artifact.HandlingAggregation
-	if mutatingTools[fun.Sel.Name] {
-		kind = artifact.HandlingMutation
-	}
-	w.noteFirstSubject(kind, call)
+	return w.toolkits[pkg.Name], selector.Sel.Name
 }
 
-func (w *witness) noteFirstSubject(kind artifact.HandlingKind, call *ast.CallExpr) {
-	first := slices.IndexFunc(call.Args, func(arg ast.Expr) bool {
-		_, found := w.subject(arg)
-		return found
-	})
-	if first < 0 {
-		return
+// behind looks through the wrappers of a toolkit: sort.Reverse(sort.IntSlice(f)) => f.
+func (w *witness) behind(arg ast.Expr) ast.Expr {
+	call, ok := arg.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return arg
 	}
-	subject, _ := w.subject(call.Args[first])
-	w.note(kind, subject, call.Pos())
+	if kit, function := w.tool(call.Fun); !kit.wraps(function) {
+		return arg
+	}
+	return w.behind(call.Args[0])
 }
 
 // --- Syntax shapes ---
@@ -601,6 +827,19 @@ func unsliced(expr ast.Expr) ast.Expr {
 		return unsliced(e.X)
 	}
 	return expr
+}
+
+// unwrapped strips what does not change which variable an expression names:
+// parentheses, slicing, dereference and address-of.
+func unwrapped(expr ast.Expr) ast.Expr {
+	bare := unsliced(expr)
+	if pointed, ok := bare.(*ast.StarExpr); ok {
+		return unwrapped(pointed.X)
+	}
+	if taken, ok := bare.(*ast.UnaryExpr); ok && taken.Op == token.AND {
+		return unwrapped(taken.X)
+	}
+	return bare
 }
 
 // unindexed strips element access: f[i][j] => f.

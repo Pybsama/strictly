@@ -51,6 +51,7 @@ type TypeSpec struct {
 	Underlying Reference // Forma do tipo subjacente (STRUCT, COLLECTION, NAMED ou OPAQUE)
 	IsAlias    bool      // true para alias transparente (ex: type Items = []Item)
 	Fields     Fields
+	Methods    Methods // Métodos declarados por uma interface
 	LineCount  int
 	At         Location
 }
@@ -68,6 +69,40 @@ func (t TypeSpec) Field(name string) (FieldSpec, bool) {
 // FieldNames devolve um índice rápido das posses diretas do tipo.
 func (t TypeSpec) FieldNames() map[string]bool {
 	return t.Fields.Names()
+}
+
+// MethodSpec descreve um método declarado por uma interface: não tem corpo, só o que devolve.
+type MethodSpec struct {
+	Name   string
+	Result Reference // Forma do primeiro valor devolvido
+}
+
+// Methods são os métodos declarados por uma interface.
+type Methods []MethodSpec
+
+// All percorre os métodos na ordem de declaração.
+func (m Methods) All() iter.Seq[MethodSpec] {
+	return slices.Values(m)
+}
+
+// AllMethods percorre os métodos que o tipo declara como interface.
+func (t TypeSpec) AllMethods() iter.Seq[MethodSpec] {
+	return t.Methods.All()
+}
+
+// VariableSpec descreve uma variável de pacote.
+type VariableSpec struct {
+	Name string
+	Type Reference // Forma do tipo, escrito ou inferido do valor inicial
+	At   Location
+}
+
+// Variables são as variáveis de pacote declaradas em um Artifact.
+type Variables []VariableSpec
+
+// All percorre as variáveis na ordem de declaração.
+func (v Variables) All() iter.Seq[VariableSpec] {
+	return slices.Values(v)
 }
 
 // Types são os tipos declarados em um Artifact.
@@ -120,7 +155,13 @@ type Artifact struct {
 	PackageName string // Nome declarado do pacote
 	Imports     Imports
 	Types       Types
+	Variables   Variables
 	Behaviors   Behaviors
+}
+
+// AllVariables percorre as variáveis de pacote declaradas no Artifact.
+func (a *Artifact) AllVariables() iter.Seq[VariableSpec] {
+	return a.Variables.All()
 }
 
 // AllImports percorre os pacotes importados pelo Artifact.

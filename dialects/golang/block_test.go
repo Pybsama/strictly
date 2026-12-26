@@ -151,6 +151,16 @@ func TestInspect_ExtractsCallChains(t *testing.T) {
 			want: []string{"load.Customer.Wallet", "Order.Customer.Wallet"},
 		},
 		{
+			name: "a chain of field reads is recorded from two hops on, also where it is assigned to",
+			body: `_ = c.wallet.pocket.coins; _ = c.owner; orders[0].customer.name = "x"`,
+			want: []string{"c.wallet.pocket.coins", "orders.customer.name"},
+		},
+		{
+			name: "a chain that starts at a called function literal starts at func",
+			body: `func() *Cart { return c }().Wallet().Open()`,
+			want: []string{"func.Wallet.Open"},
+		},
+		{
 			name: "a plain function call is not a chain",
 			body: `load(); func() {}()`,
 			want: nil,
@@ -175,5 +185,43 @@ func TestInspect_PackageCallIsOnlyABareImportedName(t *testing.T) {
 	chains := findBehavior(t, art, "F").Chains
 	if len(chains) != 2 || !chains[0].IsPackageCall || chains[1].IsPackageCall {
 		t.Fatalf("got %+v, want a package call followed by an object chain", chains)
+	}
+}
+
+func TestInspect_GivesEachChainTheTypeItStartsAt(t *testing.T) {
+	const src = `package flow
+
+type Cart struct{ wallet Wallet }
+
+func (c *Cart) F(orders []Order) {
+	c.wallet.Pocket().Open()
+	orders[0].customer.Name()
+	w := c.wallet
+	w.pocket.coins.Count()
+	made := load()
+	made.Ship().Track()
+	unknown := <-queue
+	unknown.Ship().Track()
+}
+`
+	art, err := golang.Inspect("flow.go", []byte(src))
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	chains := findBehavior(t, art, "F").Chains
+	got := make([]string, 0, len(chains))
+	for _, chain := range chains {
+		route := chain.Route
+		got = append(got, fmt.Sprintf("%s %s %s", route.Root.Shape, route.Root.Name, strings.Join(route.Path, " ")))
+	}
+	want := []string{
+		"NAMED Cart wallet Pocket() Open()",
+		"NAMED Order customer Name()",
+		"NAMED Cart wallet pocket coins Count()",
+		"RESULT load Ship() Track()",
+		"  Ship() Track()",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("routes\n got: %q\nwant: %q", got, want)
 	}
 }

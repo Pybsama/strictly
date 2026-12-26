@@ -1,6 +1,8 @@
 package artifact_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
@@ -200,5 +202,186 @@ func TestProject_FluentMethodsReachAcrossFilesAndImports(t *testing.T) {
 	fluent["Polluted"] = true
 	if project.FluentMethods(caller)["Polluted"] {
 		t.Error("the caller must not be able to change what the project knows")
+	}
+}
+
+func TestProject_RelayResolvesWhatTheCalleeDoesToAHandedField(t *testing.T) {
+	items := artifact.CollectionOf(artifact.Named("", "Item"))
+	shop := &artifact.Artifact{
+		Package: "example.com/shop", PackageName: "shop",
+		Types: []artifact.TypeSpec{
+			{Name: "Items", Underlying: items},
+			{Name: "Cart", Underlying: structured, Fields: []artifact.FieldSpec{
+				{Name: "items", Type: artifact.Named("", "Items")},
+				{Name: "raw", Type: items},
+			}},
+		},
+		Behaviors: []artifact.Behavior{
+			{Name: "order", Intakes: artifact.Intakes{
+				{Position: 0, Kind: artifact.HandlingAggregation},
+				{Position: 0, Kind: artifact.HandlingMutation},
+				{Position: 0, Kind: artifact.HandlingIteration},
+				{Position: 2, Kind: artifact.HandlingIteration},
+			}},
+			{Name: "keep"},
+			{Name: "Merge", OwnerType: "Items", Intakes: artifact.Intakes{{Position: 0, Kind: artifact.HandlingIteration}}},
+			{Name: "Fill", OwnerType: "Cart", Intakes: artifact.Intakes{{Position: 1, Kind: artifact.HandlingMutation}}},
+		},
+	}
+	app := &artifact.Artifact{
+		Package: "example.com/shop/app", PackageName: "app",
+		Imports: []artifact.Import{{Path: "example.com/shop"}},
+	}
+	project := artifact.Assemble([]*artifact.Artifact{shop, app})
+
+	cart := artifact.Access{Root: artifact.Named("", "Cart")}
+	function := func(qualifier, name string) artifact.Access {
+		return artifact.Access{Root: artifact.Result(qualifier, name)}
+	}
+
+	tests := []struct {
+		name     string
+		within   *artifact.Artifact
+		through  artifact.Access
+		position int
+		want     string // "KIND by <performer type> in <routine>"; empty when there is no relay
+	}{
+		{"the strongest handling of the position wins", shop, function("", "order"), 0, "MUTATION by  in order"},
+		{"another position of the same function", shop, function("", "order"), 2, "ITERATION by  in order"},
+		{"a position the function does not handle", shop, function("", "order"), 1, ""},
+		{"a function that handles nothing", shop, function("", "keep"), 0, ""},
+		{"a function of an imported package", app, function("shop", "order"), 0, "MUTATION by  in order"},
+		{"a function of a package that is not imported", shop, function("app", "order"), 0, ""},
+		{"an unknown function", shop, function("", "missing"), 0, ""},
+		{"a method of the receiver type", shop, cart.Calling("Fill"), 1, "MUTATION by Cart in Fill"},
+		{"a method of the type of a field", shop, cart.Reaching("items").Calling("Merge"), 0, "ITERATION by Items in Merge"},
+		{"a method the type does not declare", shop, cart.Reaching("raw").Calling("Merge"), 0, ""},
+		{"a method of an unknown receiver", shop, artifact.Access{Root: artifact.Named("", "Ghost")}.Calling("Fill"), 1, ""},
+		{"something that is not a call", shop, cart.Reaching("items"), 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			relays := project.Relays(tt.within, artifact.Handover{Through: tt.through, Position: tt.position})
+			got := ""
+			if len(relays) > 0 {
+				got = string(relays[0].Kind) + " by " + relays[0].Performer.Name + " in " + relays[0].Routine
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProject_LocateBeyondFields(t *testing.T) {
+	orders := artifact.CollectionOf(artifact.Named("", "Order"))
+	lines := artifact.CollectionOf(artifact.Named("", "Line"))
+	sales := &artifact.Artifact{
+		Package: "example.com/shop/sales", PackageName: "sales",
+		Types: []artifact.TypeSpec{
+			{Name: "Line", Underlying: structured},
+			{Name: "Order", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "lines", Type: lines}}},
+			{Name: "Base", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "orders", Type: orders}}},
+			{Name: "Book", Underlying: structured, Fields: []artifact.FieldSpec{
+				{Name: "Base", Type: artifact.Named("", "Base"), IsEmbedded: true},
+				{Name: "grid", Type: artifact.CollectionOf(orders)},
+			}},
+			{Name: "Store", Underlying: artifact.Reference{Shape: artifact.ShapeOpaque}, Methods: artifact.Methods{
+				{Name: "Book", Result: artifact.Named("", "Book")},
+			}},
+		},
+		Variables: artifact.Variables{
+			{Name: "registry", Type: orders},
+			{Name: "current", Type: artifact.Named("", "Book")},
+		},
+		Behaviors: []artifact.Behavior{
+			{Name: "Latest", OwnerType: "Base", Result: artifact.Named("", "Order")},
+			{Name: "Raw", OwnerType: "Base", Result: orders, Yields: artifact.Access{Root: artifact.Named("", "Base")}.Reaching("orders")},
+			{Name: "Again", OwnerType: "Book", Result: orders, Yields: artifact.Access{Root: artifact.Named("", "Book")}.Calling("Raw")},
+			{Name: "Loop", OwnerType: "Book", Result: orders, Yields: artifact.Access{Root: artifact.Named("", "Book")}.Calling("Loop")},
+			{Name: "Copy", OwnerType: "Book", Result: orders},
+			{Name: "All", OwnerType: "Book", Result: artifact.SequenceOf(artifact.Named("", "Order"))},
+			{Name: "Indexed", OwnerType: "Book", Result: artifact.PairsOf(artifact.Named("", "Order"))},
+			{Name: "Everything", Result: orders, Yields: artifact.Access{Root: artifact.Variable("", "registry")}},
+		},
+	}
+	app := &artifact.Artifact{
+		Package: "example.com/shop/app", PackageName: "app",
+		Imports: []artifact.Import{{Path: "example.com/shop/sales"}},
+	}
+	project := artifact.Assemble([]*artifact.Artifact{sales, app})
+	book := artifact.Access{Root: artifact.Named("", "Book")}
+	store := artifact.Access{Root: artifact.Named("", "Store")}
+
+	tests := []struct {
+		name   string
+		within *artifact.Artifact
+		access artifact.Access
+		want   string
+	}{
+		{"a getter that returns the field", sales, book.Calling("Raw"), "Base.orders"},
+		{"a getter that returns another getter", sales, book.Calling("Again"), "Base.orders"},
+		{"a getter that returns itself resolves to nothing", sales, book.Calling("Loop"), ""},
+		{"a getter that returns a copy", sales, book.Calling("Copy"), ""},
+		{"a function that returns a package variable", sales, artifact.Access{Root: artifact.Result("", "Everything")}, "registry"},
+		{"a package variable itself", sales, artifact.Access{Root: artifact.Variable("", "registry")}, "registry"},
+		{"a package variable of an imported package", app, artifact.Access{Root: artifact.Variable("sales", "registry")}, "registry"},
+		{"a field reached from a package variable", sales, artifact.Access{Root: artifact.Variable("", "current")}.Reaching("orders"), "Base.orders"},
+		{"an unknown package variable", sales, artifact.Access{Root: artifact.Variable("", "missing")}, ""},
+		{"a method promoted from an embedded type", sales, book.Calling("Latest").Reaching("lines"), "Order.lines"},
+		{"a method declared by an interface", sales, store.Calling("Book").Reaching("grid"), "Book.grid"},
+		{"the variable of a range over an iterator", sales, book.Calling("All").Leading().Reaching("lines"), "Order.lines"},
+		{"the second variable of a range over an iterator of pairs", sales, book.Calling("Indexed").Element().Reaching("lines"), "Order.lines"},
+		{"the first variable of a range over pairs is not the element", sales, book.Calling("Indexed").Leading().Reaching("lines"), ""},
+		{"the first variable of a range over a collection is the index", sales, book.Reaching("orders").Leading().Reaching("lines"), ""},
+		{"a collection of collections, level by level", sales, book.Reaching("grid").Element().Element().Reaching("lines"), "Order.lines"},
+		{"one level of a collection of collections is still a collection", sales, book.Reaching("grid").Element().Reaching("lines"), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			possession, found := project.Locate(tt.within, tt.access)
+			if got := labelOf(possession, found); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProject_RelaysFollowAParameterPassedOn(t *testing.T) {
+	call := func(name string) artifact.Access { return artifact.Access{Root: artifact.Result("", name)} }
+	items := artifact.Access{Root: artifact.Named("", "Items")}
+	shop := &artifact.Artifact{
+		Package: "example.com/shop", PackageName: "shop",
+		Types: []artifact.TypeSpec{{Name: "Items", Underlying: collection}},
+		Behaviors: []artifact.Behavior{
+			{Name: "first", Forwards: artifact.Forwards{{Position: 0, Through: call("second"), To: 1}}},
+			{
+				Name: "second", Intakes: artifact.Intakes{{Position: 1, Kind: artifact.HandlingIteration}},
+				Forwards: artifact.Forwards{{Position: 1, Through: items.Calling("Sort"), To: 0}, {Position: 0, Through: call("first"), To: 0}},
+			},
+			{Name: "Sort", OwnerType: "Items", Intakes: artifact.Intakes{{Position: 0, Kind: artifact.HandlingMutation}}},
+			{Name: "spin", Forwards: artifact.Forwards{{Position: 0, Through: call("spin"), To: 0}}},
+			{Name: "lost", Forwards: artifact.Forwards{{Position: 0, Through: call("nowhere"), To: 0}}},
+		},
+	}
+	project := artifact.Assemble([]*artifact.Artifact{shop})
+
+	render := func(name string) string {
+		relays := project.Relays(shop, artifact.Handover{Through: call(name), Position: 0})
+		seen := make([]string, 0, len(relays))
+		for _, relay := range relays {
+			seen = append(seen, fmt.Sprintf("%s by %q in %s", relay.Kind, relay.Performer.Name, relay.Routine))
+		}
+		return strings.Join(seen, "; ")
+	}
+
+	if got, want := render("first"), `ITERATION by "" in first; MUTATION by "Items" in first`; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if got := render("spin"); got != "" {
+		t.Errorf("a function that only passes the parameter to itself handles nothing, got %s", got)
+	}
+	if got := render("lost"); got != "" {
+		t.Errorf("a parameter passed to an unknown function is not followed, got %s", got)
 	}
 }

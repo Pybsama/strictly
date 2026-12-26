@@ -19,7 +19,7 @@ func Inspect(path string, src []byte) (*artifact.Artifact, error) {
 	}
 
 	importedPkgs := extractPackageNames(file)
-	scope := surveyScope(file)
+	scope := surveyScope(fset, path, file, importedPkgs)
 
 	var types artifact.Types
 	var behaviors artifact.Behaviors
@@ -34,6 +34,7 @@ func Inspect(path string, src []byte) (*artifact.Artifact, error) {
 		PackageName: file.Name.Name,
 		Imports:     extractImports(file),
 		Types:       types,
+		Variables:   scope.variables,
 		Behaviors:   behaviors,
 	}, nil
 }
@@ -59,8 +60,13 @@ func behaviorsDeclaredBy(
 	if !ok {
 		return nil
 	}
-	behavior := extractBehavior(fset, path, fn, importedPkgs)
-	behavior.Handlings = scope.handlingsIn(fset, path, fn)
+	behavior := extractBehavior(fset, path, fn)
+	seen := scope.observe(fset, path, fn)
+	behavior.Handlings, behavior.Intakes, behavior.Handovers = seen.handlings, seen.intakes, seen.handovers
+	behavior.Forwards, behavior.Yields = seen.forwards, seen.yields
+	if fn.Body != nil {
+		behavior.Chains = chainsIn(fset, path, fn.Body, importedPkgs, seen.origins)
+	}
 	return artifact.Behaviors{behavior}
 }
 
@@ -112,9 +118,45 @@ func extractType(fset *token.FileSet, path string, ts *ast.TypeSpec) artifact.Ty
 		Underlying: referenceOf(ts.Type),
 		IsAlias:    ts.Assign != token.NoPos,
 		Fields:     extractFields(fset, path, ts.Type),
+		Methods:    extractMethods(ts.Type),
 		LineCount:  end.Line - start.Line + 1,
 		At:         artifact.Location{Path: path, Line: start.Line, Column: start.Column},
 	}
+}
+
+// extractMethods lists the methods an interface declares, each with what it returns.
+func extractMethods(expr ast.Expr) artifact.Methods {
+	declared, ok := expr.(*ast.InterfaceType)
+	if !ok || declared.Methods == nil {
+		return nil
+	}
+	var methods artifact.Methods
+	for _, member := range declared.Methods.List {
+		methods = append(methods, methodsDeclaredBy(member)...)
+	}
+	return methods
+}
+
+// methodsDeclaredBy returns the methods of one interface member; an embedded interface or a
+// type constraint declares none.
+func methodsDeclaredBy(member *ast.Field) artifact.Methods {
+	signature, ok := member.Type.(*ast.FuncType)
+	if !ok {
+		return nil
+	}
+	methods := make(artifact.Methods, 0, len(member.Names))
+	for _, name := range member.Names {
+		methods = append(methods, artifact.MethodSpec{Name: name.Name, Result: firstResult(signature)})
+	}
+	return methods
+}
+
+// firstResult is the shape of the first value a function returns; opaque when it returns nothing.
+func firstResult(signature *ast.FuncType) artifact.Reference {
+	if signature.Results == nil || len(signature.Results.List) == 0 {
+		return artifact.Reference{}
+	}
+	return referenceOf(signature.Results.List[0].Type)
 }
 
 func extractFields(fset *token.FileSet, path string, expr ast.Expr) artifact.Fields {
@@ -166,9 +208,9 @@ func referenceOf(expr ast.Expr) artifact.Reference {
 	case *ast.StarExpr:
 		return referenceOf(t.X)
 	case *ast.IndexExpr:
-		return referenceOf(t.X)
+		return instantiated(t.X, t.Index)
 	case *ast.IndexListExpr:
-		return referenceOf(t.X)
+		return instantiated(t.X, t.Indices...)
 	case *ast.ArrayType:
 		return sequenceReference(t)
 	case *ast.MapType:
@@ -181,6 +223,28 @@ func referenceOf(expr ast.Expr) artifact.Reference {
 		return qualifiedReference(t)
 	}
 	return artifact.Reference{Shape: artifact.ShapeOpaque}
+}
+
+// instantiated translates a generic instantiation. The iterators of the standard library are
+// known by what they deliver (iter.Seq[T], iter.Seq2[K, V]); any other generic type is known by
+// its own name, and its type arguments are dropped.
+func instantiated(generic ast.Expr, arguments ...ast.Expr) artifact.Reference {
+	if isIterator(generic, "Seq") && len(arguments) == 1 {
+		return artifact.SequenceOf(referenceOf(arguments[0]))
+	}
+	if isIterator(generic, "Seq2") && len(arguments) == 2 {
+		return artifact.PairsOf(referenceOf(arguments[1]))
+	}
+	return referenceOf(generic)
+}
+
+func isIterator(generic ast.Expr, name string) bool {
+	qualified, ok := generic.(*ast.SelectorExpr)
+	if !ok || qualified.Sel.Name != name {
+		return false
+	}
+	pkg, ok := qualified.X.(*ast.Ident)
+	return ok && pkg.Name == "iter"
 }
 
 func sequenceReference(t *ast.ArrayType) artifact.Reference {
@@ -226,7 +290,7 @@ func isGoPrimitive(name string) bool {
 	}
 }
 
-func extractBehavior(fset *token.FileSet, path string, fn *ast.FuncDecl, importedPkgs map[string]bool) artifact.Behavior {
+func extractBehavior(fset *token.FileSet, path string, fn *ast.FuncDecl) artifact.Behavior {
 	b := artifact.Behavior{
 		Name: fn.Name.Name,
 	}
@@ -242,7 +306,6 @@ func extractBehavior(fset *token.FileSet, path string, fn *ast.FuncDecl, importe
 
 	if fn.Body != nil {
 		b.Blocks = blocksIn(fset, path, fn.Body)
-		b.Chains = chainsIn(fset, path, fn.Body, importedPkgs)
 	}
 
 	return b

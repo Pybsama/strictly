@@ -51,8 +51,16 @@ A function or method of an **Artifact**.
 _Avoid_: Function, routine
 
 **Chain**:
-A sequence of calls made one on the result of another, starting from one name.
+A sequence of **Hops** taken one from the result of another, starting from one name.
 _Avoid_: Call chain, pipeline
+
+**Hop**:
+One step of a **Chain**: a call made on a value, or a read of one of its fields.
+_Avoid_: Link, segment, dot
+
+**Data Structure**:
+A struct that declares no method: it exposes its data and has no **Behavior** to ask, so reading through it is not talking to a **Stranger**.
+_Avoid_: DTO, value object, record
 
 **Block**:
 A control structure inside a **Behavior** that opens a level of nesting.
@@ -95,3 +103,15 @@ _Avoid_: Wrapper struct, container
 **Home**:
 The one type allowed to perform a **Handling** on a given **Collection** field.
 _Avoid_: Owner (the owner of the field may not be its Home)
+
+**Handover**:
+A **Behavior** passing a **Collection** field as an argument to another Behavior, which makes that Behavior responsible for every **Handling** it applies to it.
+_Avoid_: Delegation (which is asking the Collection's own type to act), pass-through
+
+**Toolkit**:
+The functions of a language's standard library known to walk or change a **Collection** they receive, which makes passing a Collection field to one of them a **Handling**.
+_Avoid_: Helpers, utilities, stdlib table
+
+**Yield**:
+A **Behavior** returning a **Collection** field or a package-level Collection as it is, so that whoever handles the result handles the Collection itself.
+_Avoid_: Getter (a getter may return a copy), exposure

@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"iter"
 	"maps"
 	"path"
 	"strings"
@@ -48,9 +49,34 @@ func (d Declaration) fieldNames() map[string]bool {
 	return d.Spec.FieldNames()
 }
 
+// fields devolve as posses diretas do tipo declarado.
+func (d Declaration) fields() Fields {
+	return d.Spec.Fields
+}
+
+// name devolve o nome do tipo declarado.
+func (d Declaration) name() string {
+	return d.Identity.Name
+}
+
+// pkg devolve o pacote que declara o tipo.
+func (d Declaration) pkg() string {
+	return d.Identity.Package
+}
+
+// underlying devolve a forma do tipo subjacente.
+func (d Declaration) underlying() Reference {
+	return d.Spec.Underlying
+}
+
+// isAlias informa se a declaração é um alias transparente.
+func (d Declaration) isAlias() bool {
+	return d.Spec.IsAlias
+}
+
 // adopting devolve a declaração com os campos de outra (ex: type Special Cart).
 func (d Declaration) adopting(inner Declaration) Declaration {
-	d.Spec.Fields = inner.Spec.Fields
+	d.Spec.Fields = inner.fields()
 	d.source = inner.source
 	return d
 }
@@ -59,8 +85,33 @@ func (d Declaration) adopting(inner Declaration) Declaration {
 type Nature struct {
 	Shape       Shape
 	Declaration Declaration // Tipo declarado por trás da natureza; zero para coleção direta ou tipo de fora do Project
-	element     Reference   // Tipo dos elementos, quando a natureza é uma coleção
-	written     *Artifact   // Artifact onde o tipo dos elementos foi escrito
+	holds       Reference   // A coleção ou o iterador como foi escrito, com o tipo do que guarda
+	written     *Artifact   // Artifact onde esse tipo foi escrito
+}
+
+// holdsElements informa se a natureza guarda elementos: uma coleção ou um iterador.
+func (n Nature) holdsElements() bool {
+	return n.holds.Holds()
+}
+
+// element devolve a Reference do que a coleção ou o iterador de pares guarda.
+func (n Nature) element() Reference {
+	return n.holds.Element()
+}
+
+// leading devolve a Reference do que um iterador entrega à primeira variável de um range.
+func (n Nature) leading() Reference {
+	return n.holds.Leading()
+}
+
+// Identity devolve a identidade do tipo declarado por trás da natureza; zero quando não há.
+func (n Nature) Identity() Identity {
+	return n.Declaration.Identity
+}
+
+// home devolve o pacote que declara o tipo por trás da natureza.
+func (n Nature) home() string {
+	return n.Declaration.pkg()
 }
 
 // IsDeclared informa se há um tipo declarado no Project por trás da natureza.
@@ -102,7 +153,7 @@ func (p Possession) HoldsDirectCollection() bool {
 
 // CollectionType devolve o tipo definido da coleção; zero quando ela é direta.
 func (p Possession) CollectionType() Identity {
-	return p.Nature.Declaration.Identity
+	return p.Nature.Identity()
 }
 
 // OwnerType devolve o tipo que possui o campo.
@@ -112,12 +163,25 @@ func (p Possession) OwnerType() Identity {
 
 // Companions conta os outros campos que dividem o tipo com este.
 func (p Possession) Companions() int {
-	return len(p.Owner.Spec.Fields) - 1
+	return len(p.Owner.fields()) - 1
 }
 
-// Label nomeia o campo junto do seu dono (ex: Cart.items).
+// written devolve o Artifact onde o campo foi escrito.
+func (p Possession) written() *Artifact {
+	return p.Owner.source
+}
+
+// IsOwned informa se a posse é o campo de um tipo, e não uma variável de pacote.
+func (p Possession) IsOwned() bool {
+	return p.Owner.IsDeclared()
+}
+
+// Label nomeia o campo junto do seu dono (ex: Cart.items); uma variável de pacote não tem dono.
 func (p Possession) Label() string {
-	return p.Owner.Identity.Name + "." + p.Field.Name
+	if !p.Owner.IsDeclared() {
+		return p.Field.Name
+	}
+	return p.Owner.name() + "." + p.Field.Name
 }
 
 // localName devolve o nome pelo qual o pacote importado é citado no arquivo.
@@ -142,6 +206,11 @@ func (d declarations) record(source *Artifact, spec TypeSpec) {
 }
 
 type packageNames map[string]string
+
+func (n packageNames) holds(pkg string) bool {
+	_, known := n[pkg]
+	return known
+}
 
 func (n packageNames) record(source *Artifact) {
 	if _, known := n[source.Package]; known || source.PackageName == "" {
@@ -173,26 +242,83 @@ type routine struct {
 	Name  string
 }
 
-// outcome é o que uma função ou método devolve, junto do Artifact onde foi escrito.
-type outcome struct {
-	result  Reference
+// performedBy identifica a função ou o método que um Behavior de um Artifact declara.
+func performedBy(source *Artifact, behavior Behavior) routine {
+	return routine{Owner: Identity{Package: source.Package, Name: behavior.OwnerType}, Name: behavior.Name}
+}
+
+// deed é o que o Project sabe de uma função ou método: o que devolve, o que faz com os
+// próprios parâmetros e o Artifact onde foi escrito.
+type deed struct {
+	written  *Artifact
+	result   Reference
+	yields   Access
+	intakes  Intakes
+	forwards Forwards
+}
+
+// handles devolve as manipulações que a função aplica ao parâmetro da posição dada.
+func (d deed) handles(position int) []HandlingKind {
+	return d.intakes.At(position)
+}
+
+// passesOn percorre os repasses que a função faz do parâmetro da posição dada.
+func (d deed) passesOn(position int) iter.Seq[Forward] {
+	return d.forwards.From(position)
+}
+
+// returnsTraceable informa se o que a função devolve leva a algum tipo declarado.
+func (d deed) returnsTraceable() bool {
+	return d.result.IsTraceable()
+}
+
+type deeds map[routine]deed
+
+func (d deeds) record(source *Artifact) {
+	for behavior := range source.AllBehaviors() {
+		d[performedBy(source, behavior)] = deed{
+			written:  source,
+			result:   behavior.Result,
+			yields:   behavior.Yields,
+			intakes:  behavior.Intakes,
+			forwards: behavior.Forwards,
+		}
+	}
+	for spec := range source.AllTypes() {
+		d.recordInterface(source, spec)
+	}
+}
+
+// recordInterface registra os métodos que uma interface declara: deles só se sabe o que devolvem.
+func (d deeds) recordInterface(source *Artifact, spec TypeSpec) {
+	owner := Identity{Package: source.Package, Name: spec.Name}
+	for method := range spec.AllMethods() {
+		d[routine{Owner: owner, Name: method.Name}] = deed{written: source, result: method.Result}
+	}
+}
+
+// variable é uma variável de pacote, junto do Artifact que a declara.
+type variable struct {
+	spec    VariableSpec
 	written *Artifact
 }
 
-type outcomes map[routine]outcome
+type variables map[Identity]variable
 
-func (o outcomes) record(source *Artifact) {
-	for behavior := range source.AllBehaviors() {
-		o.recordOne(source, behavior)
+func (v variables) record(source *Artifact) {
+	for spec := range source.AllVariables() {
+		v[Identity{Package: source.Package, Name: spec.Name}] = variable{spec: spec, written: source}
 	}
 }
 
-func (o outcomes) recordOne(source *Artifact, behavior Behavior) {
-	if !behavior.ReturnsTraceable() {
-		return
+// behaved guarda os tipos do Project que declaram algum método. Uma função de pacote entra com
+// dono sem nome, que não identifica tipo algum.
+type behaved map[Identity]bool
+
+func (b behaved) record(source *Artifact) {
+	for behavior := range source.AllBehaviors() {
+		b[performedBy(source, behavior).Owner] = true
 	}
-	performed := routine{Owner: Identity{Package: source.Package, Name: behavior.OwnerType}, Name: behavior.Name}
-	o[performed] = outcome{result: behavior.Result, written: source}
 }
 
 // Project é o corpo de código que uma auditoria pode consultar para entender o seu alvo.
@@ -201,12 +327,21 @@ type Project struct {
 	declarations declarations
 	packages     packageNames
 	fluent       fluency
-	outcomes     outcomes
+	deeds        deeds
+	variables    variables
+	behaved      behaved
 }
 
 // Assemble reúne as declarações de tipo de todos os Artifacts em um Project.
 func Assemble(artifacts []*Artifact) *Project {
-	project := &Project{declarations: declarations{}, packages: packageNames{}, fluent: fluency{}, outcomes: outcomes{}}
+	project := &Project{
+		declarations: declarations{},
+		packages:     packageNames{},
+		fluent:       fluency{},
+		deeds:        deeds{},
+		variables:    variables{},
+		behaved:      behaved{},
+	}
 	for _, source := range artifacts {
 		project.admit(source)
 	}
@@ -219,7 +354,9 @@ func (p *Project) admit(source *Artifact) {
 	}
 	p.packages.record(source)
 	p.fluent.record(source)
-	p.outcomes.record(source)
+	p.deeds.record(source)
+	p.variables.record(source)
+	p.behaved.record(source)
 	for spec := range source.AllTypes() {
 		p.declarations.record(source, spec)
 	}
@@ -271,31 +408,224 @@ func (p *Project) Possessions(within *Artifact, spec TypeSpec) []Possession {
 	return possessions
 }
 
-// Locate segue um Access passo a passo até a posse final (ex: order.cart.items),
-// atravessando elementos de coleção e resultados de método.
+// Locate segue um Access passo a passo até a posse final (ex: order.cart.items), atravessando
+// elementos de coleção e resultados de método. A posse final é um campo, uma variável de pacote
+// ou o que uma chamada entrega como está (ex: c.Items() quando Items devolve c.items).
 func (p *Project) Locate(within *Artifact, subject Access) (Possession, bool) {
-	if !subject.ReachesField() {
+	return p.locate(within, subject, 0)
+}
+
+func (p *Project) locate(within *Artifact, subject Access, depth int) (Possession, bool) {
+	if !subject.IsSubject() || depth >= resolutionDepth {
 		return Possession{}, false
 	}
-	return p.follow(p.NatureOf(within, subject.Root), subject.Path)
+	if len(subject.Path) == 0 {
+		return p.standalone(within, subject.Root, depth)
+	}
+	return p.follow(p.NatureOf(within, subject.Root), subject.Path, depth)
+}
+
+// standalone localiza a posse de um Access sem caminho: a própria variável de pacote,
+// ou o que uma função de pacote entrega.
+func (p *Project) standalone(within *Artifact, root Reference, depth int) (Possession, bool) {
+	if root.Shape == ShapeVariable {
+		return p.variableBehind(within, root)
+	}
+	called, found := p.functionBehind(within, Access{Root: root})
+	if !found {
+		return Possession{}, false
+	}
+	return p.yieldOf(called, depth)
+}
+
+// variableBehind devolve uma variável de pacote como posse sem dono.
+func (p *Project) variableBehind(within *Artifact, root Reference) (Possession, bool) {
+	held, found := p.variableNamed(within, root)
+	if !found {
+		return Possession{}, false
+	}
+	spec := held.spec
+	field := FieldSpec{Name: spec.Name, Type: spec.Type, At: spec.At}
+	return Possession{Field: field, Nature: p.NatureOf(held.written, spec.Type)}, true
+}
+
+func (p *Project) variableNamed(within *Artifact, root Reference) (variable, bool) {
+	if within == nil {
+		return variable{}, false
+	}
+	pkg, _ := p.packageBehind(within, root.Qualifier)
+	held, found := p.variables[Identity{Package: pkg, Name: root.Name}]
+	return held, found
+}
+
+// yieldOf localiza o campo ou a variável que uma função ou método devolve como está.
+func (p *Project) yieldOf(called routine, depth int) (Possession, bool) {
+	known := p.deeds[called]
+	return p.locate(known.written, known.yields, depth+1)
+}
+
+// Relay é uma manipulação aplicada a um campo depois de entregue a outra função: o que foi
+// feito com o parâmetro que o recebeu, e quem fez.
+type Relay struct {
+	Kind      HandlingKind
+	Performer Identity // Tipo dono do método que manipula; sem nome quando é uma função de pacote
+	Routine   string   // Nome da função ou do método que recebeu o campo na chamada
+}
+
+// StrongerThan informa se esta manipulação é mais forte do que a outra;
+// qualquer manipulação é mais forte do que nenhuma.
+func (r Relay) StrongerThan(other Relay) bool {
+	return r.Kind.StrongerThan(other.Kind)
+}
+
+// Relays resolve um Handover: encontra no Project a função ou o método chamado e devolve tudo o
+// que é feito com o parâmetro que recebe o campo, por ele e por quem ele o repassa adiante.
+// Não há Relay quando a chamada não é resolvida ou quando ninguém manipula esse parâmetro.
+func (p *Project) Relays(within *Artifact, handover Handover) []Relay {
+	called, found := p.routineBehind(within, handover.Through)
+	if !found {
+		return nil
+	}
+	relays := p.relaysOf(called, handover.Position, 0)
+	for i := range relays {
+		relays[i].Routine = called.Name
+	}
+	return relays
+}
+
+// relaysOf reúne o que uma função faz com um parâmetro e o que fazem as funções às quais ela o repassa.
+func (p *Project) relaysOf(called routine, position, depth int) []Relay {
+	known := p.deeds[called]
+	kinds := known.handles(position)
+	relays := make([]Relay, 0, len(kinds))
+	for _, kind := range kinds {
+		relays = append(relays, Relay{Kind: kind, Performer: called.Owner})
+	}
+	if depth >= resolutionDepth {
+		return relays
+	}
+	for forward := range known.passesOn(position) {
+		relays = append(relays, p.forwarded(known.written, forward, depth)...)
+	}
+	return relays
+}
+
+// forwarded segue um parâmetro repassado até a função que o recebe.
+func (p *Project) forwarded(written *Artifact, forward Forward, depth int) []Relay {
+	next, found := p.routineBehind(written, forward.Through)
+	if !found {
+		return nil
+	}
+	return p.relaysOf(next, forward.To, depth+1)
+}
+
+// routineBehind identifica a função ou o método que uma chamada invoca.
+func (p *Project) routineBehind(within *Artifact, call Access) (routine, bool) {
+	receiver, method, isMethod := call.beforeCall()
+	if !isMethod {
+		return p.functionBehind(within, call)
+	}
+	holder, found := p.walk(p.NatureOf(within, call.Root), receiver)
+	if !found {
+		return routine{}, false
+	}
+	return p.methodOf(holder, method)
+}
+
+// functionBehind identifica a função de pacote invocada por uma chamada sem receiver.
+func (p *Project) functionBehind(within *Artifact, call Access) (routine, bool) {
+	function, isFunction := call.function()
+	if within == nil || !isFunction {
+		return routine{}, false
+	}
+	pkg, known := p.packageBehind(within, function.Qualifier)
+	return routine{Owner: Identity{Package: pkg}, Name: function.Name}, known
+}
+
+// methodOf identifica o método que um valor da natureza dada atende pelo nome: o do próprio
+// tipo ou, se ele não o declara, o promovido por um tipo embutido.
+func (p *Project) methodOf(holder Nature, name string) (routine, bool) {
+	if !holder.IsDeclared() {
+		return routine{}, false
+	}
+	return p.methodAmong(holder.Declaration, name, 0)
+}
+
+func (p *Project) methodAmong(owner Declaration, name string, depth int) (routine, bool) {
+	own := routine{Owner: owner.Identity, Name: name}
+	if _, declared := p.deeds[own]; declared {
+		return own, true
+	}
+	if depth >= resolutionDepth {
+		return routine{}, false
+	}
+	return p.promotedMethod(owner, owner.fields(), name, depth)
+}
+
+// promotedMethod tenta cada campo embutido em ordem até um deles promover o método procurado.
+func (p *Project) promotedMethod(owner Declaration, candidates Fields, name string, depth int) (routine, bool) {
+	if len(candidates) == 0 {
+		return routine{}, false
+	}
+	if promoted, found := p.methodEmbeddedIn(owner, candidates[0], name, depth); found {
+		return promoted, true
+	}
+	return p.promotedMethod(owner, candidates[1:], name, depth)
+}
+
+func (p *Project) methodEmbeddedIn(owner Declaration, embedded FieldSpec, name string, depth int) (routine, bool) {
+	inner := p.NatureOf(owner.source, embedded.Type)
+	if !embedded.IsEmbedded || !inner.IsDeclared() {
+		return routine{}, false
+	}
+	return p.methodAmong(inner.Declaration, name, depth+1)
+}
+
+// walk atravessa todos os passos de um caminho e devolve a natureza alcançada no fim.
+func (p *Project) walk(holder Nature, steps Path) (Nature, bool) {
+	if len(steps) == 0 {
+		return holder, true
+	}
+	next, found := p.past(holder, steps[0])
+	if !found {
+		return Nature{}, false
+	}
+	return p.walk(next, steps[1:])
 }
 
 // follow desce um passo por vez; o último passo do caminho é a posse procurada.
-func (p *Project) follow(holder Nature, steps Path) (Possession, bool) {
+func (p *Project) follow(holder Nature, steps Path, depth int) (Possession, bool) {
 	if len(steps) == 1 {
-		return p.possessionOf(holder, steps[0])
+		return p.arrival(holder, steps[0], depth)
 	}
 	next, found := p.past(holder, steps[0])
 	if !found {
 		return Possession{}, false
 	}
-	return p.follow(next, steps[1:])
+	return p.follow(next, steps[1:], depth)
+}
+
+// arrival localiza a posse no último passo do caminho: o campo com esse nome,
+// ou o que o método chamado ali entrega como está.
+func (p *Project) arrival(holder Nature, step string, depth int) (Possession, bool) {
+	method, isCall := strings.CutSuffix(step, callSuffix)
+	if !isCall {
+		return p.possessionOf(holder, step)
+	}
+	called, found := p.methodOf(holder, method)
+	if !found {
+		return Possession{}, false
+	}
+	return p.yieldOf(called, depth)
 }
 
 // past devolve a natureza alcançada depois de um passo intermediário do caminho.
 func (p *Project) past(holder Nature, step string) (Nature, bool) {
 	if step == elementStep {
-		return p.elementOf(holder)
+		return p.heldBy(holder, holder.element())
+	}
+	if step == leadingStep {
+		return p.heldBy(holder, holder.leading())
 	}
 	if method, isCall := strings.CutSuffix(step, callSuffix); isCall {
 		return p.resultOf(holder, method)
@@ -304,19 +634,20 @@ func (p *Project) past(holder Nature, step string) (Nature, bool) {
 	return reached.Nature, found
 }
 
-// elementOf devolve a natureza dos elementos de uma coleção.
-func (p *Project) elementOf(holder Nature) (Nature, bool) {
-	if !holder.IsCollection() {
+// heldBy devolve a natureza do que uma coleção ou um iterador guarda.
+func (p *Project) heldBy(holder Nature, held Reference) (Nature, bool) {
+	if !holder.holdsElements() {
 		return Nature{}, false
 	}
-	return p.NatureOf(holder.written, holder.element), true
+	return p.NatureOf(holder.written, held), true
 }
 
-// resultOf devolve a natureza do que um método do tipo declarado devolve.
-// Métodos promovidos de tipos embutidos e métodos de interface não são resolvidos.
+// resultOf devolve a natureza do que um método devolve: o do próprio tipo, o promovido por um
+// tipo embutido ou o declarado por uma interface.
 func (p *Project) resultOf(holder Nature, method string) (Nature, bool) {
-	returned, found := p.outcomes[routine{Owner: holder.Declaration.Identity, Name: method}]
-	if !found || !holder.IsDeclared() {
+	called, found := p.methodOf(holder, method)
+	returned := p.deeds[called]
+	if !found || !returned.returnsTraceable() {
 		return Nature{}, false
 	}
 	return p.NatureOf(returned.written, returned.result), true
@@ -341,7 +672,7 @@ func (p *Project) fieldOf(owner Declaration, name string, depth int) (Declaratio
 	if depth >= resolutionDepth {
 		return Declaration{}, FieldSpec{}, false
 	}
-	return p.promotedAmong(owner, owner.Spec.Fields, name, depth)
+	return p.promotedAmong(owner, owner.fields(), name, depth)
 }
 
 // promotedAmong tenta cada campo candidato em ordem até um deles promover o campo procurado.
@@ -367,11 +698,14 @@ func (p *Project) promotedField(owner Declaration, embedded FieldSpec, name stri
 }
 
 func (p *Project) natureOf(within *Artifact, ref Reference, depth int) Nature {
-	if ref.Shape == ShapeCollection {
-		return Nature{Shape: ShapeCollection, element: ref.Element(), written: within}
+	if ref.Holds() {
+		return Nature{Shape: ref.Shape, holds: ref, written: within}
 	}
 	if ref.Shape == ShapeResult {
 		return p.natureOfResult(within, ref, depth)
+	}
+	if ref.Shape == ShapeVariable {
+		return p.natureOfVariable(within, ref, depth)
 	}
 	declaration, found := p.declared(within, ref)
 	if !found || depth >= resolutionDepth {
@@ -387,20 +721,29 @@ func (p *Project) natureOfResult(within *Artifact, ref Reference, depth int) Nat
 		return Nature{Shape: ShapeOpaque}
 	}
 	pkg, _ := p.packageBehind(within, ref.Qualifier)
-	returned, found := p.outcomes[routine{Owner: Identity{Package: pkg}, Name: ref.Name}]
+	returned, found := p.deeds[routine{Owner: Identity{Package: pkg}, Name: ref.Name}]
 	if !found {
 		return p.natureOf(within, Named(ref.Qualifier, ref.Name), depth+1)
 	}
 	return p.natureOf(returned.written, returned.result, depth+1)
 }
 
+// natureOfVariable resolve o tipo de uma variável de pacote.
+func (p *Project) natureOfVariable(within *Artifact, ref Reference, depth int) Nature {
+	held, found := p.variableNamed(within, ref)
+	if !found || depth >= resolutionDepth {
+		return Nature{Shape: ShapeOpaque}
+	}
+	return p.natureOf(held.written, held.spec.Type, depth+1)
+}
+
 func (p *Project) natureOfDeclaration(declaration Declaration, depth int) Nature {
-	underlying := declaration.Spec.Underlying
+	underlying := declaration.underlying()
 	if underlying.Shape == ShapeStruct {
 		return Nature{Shape: ShapeStruct, Declaration: declaration}
 	}
 	inner := p.natureOf(declaration.source, underlying, depth+1)
-	if declaration.Spec.IsAlias {
+	if declaration.isAlias() {
 		return inner
 	}
 	if inner.IsStruct() {

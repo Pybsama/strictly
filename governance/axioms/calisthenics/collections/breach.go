@@ -21,6 +21,7 @@ type Breach struct {
 	Collection string                // Campo junto do dono (ex: Cart.items)
 	Behavior   string                // Vazio quando a quebra é de isolamento
 	Kind       artifact.HandlingKind // Vazio quando a quebra é de isolamento
+	Through    string                // Função que recebeu o campo e o manipulou; vazio na manipulação direta
 	Home       string                // Tipo dedicado da coleção; vazio quando ela não tem um
 	Companions int                   // Outros campos que dividem a estrutura (isolamento)
 	At         artifact.Location
@@ -36,14 +37,29 @@ func (b Breach) Guidance() string {
 	}
 	if b.Home == "" {
 		return fmt.Sprintf(
-			"collection '%s' is %s in '%s' outside a First-Class Collection; wrap it in a dedicated type that owns this behavior",
-			b.Collection, verbs[b.Kind], b.Behavior,
+			"collection '%s' is %s in %s outside a First-Class Collection; wrap it in a dedicated type that owns this behavior",
+			b.Collection, verbs[b.Kind], b.scene(),
 		)
 	}
 	return fmt.Sprintf(
-		"collection '%s' is %s in '%s' outside its dedicated type '%s'; move this behavior into '%s'",
-		b.Collection, verbs[b.Kind], b.Behavior, b.Home, b.Home,
+		"collection '%s' is %s in %s outside its dedicated type '%s'; move this behavior into '%s'",
+		b.Collection, verbs[b.Kind], b.scene(), b.Home, b.Home,
 	)
+}
+
+// scene nomeia onde a manipulação acontece: no próprio comportamento,
+// ou na função para a qual ele entregou o campo.
+func (b Breach) scene() string {
+	if b.Through == "" {
+		return fmt.Sprintf("'%s'", b.Behavior)
+	}
+	return fmt.Sprintf("'%s' through '%s'", b.Behavior, b.Through)
+}
+
+// handedTo devolve a quebra como causada pela função que recebeu o campo.
+func (b Breach) handedTo(routine string) Breach {
+	b.Through = routine
+	return b
 }
 
 func misplaced(behavior artifact.Behavior, handling artifact.Handling, possession artifact.Possession, home artifact.Identity) Breach {

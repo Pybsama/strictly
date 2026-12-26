@@ -1,6 +1,10 @@
 package branching
 
-import "github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+import (
+	"iter"
+
+	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+)
 
 // Detect inspeciona os blocos condicionais de um Artifact em busca de ramos else.
 func Detect(policy Policy, target *artifact.Artifact) []Breach {
@@ -10,7 +14,7 @@ func Detect(policy Policy, target *artifact.Artifact) []Breach {
 
 	var found findings
 	for behavior := range target.AllBehaviors() {
-		found.inspectBlocks(behavior.Name, behavior.Blocks)
+		found.inspectAll(behavior.Name, behavior.AllBlocks())
 	}
 	return found
 }
@@ -18,8 +22,8 @@ func Detect(policy Policy, target *artifact.Artifact) []Breach {
 // findings acumula as quebras à medida que os blocos de um Artifact são percorridos.
 type findings []Breach
 
-func (f *findings) inspectBlocks(behaviorName string, blocks []artifact.Block) {
-	for _, block := range blocks {
+func (f *findings) inspectAll(behaviorName string, blocks iter.Seq[artifact.Block]) {
+	for block := range blocks {
 		f.inspectBlock(behaviorName, block)
 	}
 }
@@ -34,7 +38,7 @@ func (f *findings) inspectBlock(behaviorName string, block artifact.Block) {
 			At:       block.ElseAt,
 		})
 	}
-	f.inspectBlocks(behaviorName, block.Children)
+	f.inspectAll(behaviorName, block.AllChildren())
 	if block.ElseBranch != nil {
 		f.inspectBlock(behaviorName, *block.ElseBranch)
 	}

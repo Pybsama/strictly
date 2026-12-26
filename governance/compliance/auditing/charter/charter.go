@@ -29,7 +29,19 @@ const FileName = ".strictly.yaml"
 type Charter struct {
 	disabled  exemptions
 	level     string
-	dedicated []artifact.Identity
+	dedicated roster
+}
+
+// roster lists the structs with auxiliary fields a project declares as First-Class Collections.
+type roster []artifact.Identity
+
+func (r roster) copy() []artifact.Identity {
+	return slices.Clone(r)
+}
+
+// custody establishes the terms of first-class-collections with this roster entrusted.
+func (r roster) custody(level string) (collections.Custody, error) {
+	return collections.Establish(level, r)
 }
 
 // exemptions is the set of axioms a project switched off.
@@ -49,9 +61,14 @@ func (c *Charter) CollectionLevel() string {
 	return c.level
 }
 
-// DedicatedTypes returns the structs with auxiliary fields declared as First-Class Collections.
+// DedicatedTypes returns a copy of the structs with auxiliary fields declared as First-Class Collections.
 func (c *Charter) DedicatedTypes() []artifact.Identity {
-	return c.dedicated
+	return c.dedicated.copy()
+}
+
+// Custody establishes the terms of first-class-collections as the project configured them.
+func (c *Charter) Custody() (collections.Custody, error) {
+	return c.dedicated.custody(c.level)
 }
 
 // Discover reads the Charter that governs an audit target. Without a file, the defaults apply.
@@ -83,10 +100,18 @@ type axiomTerms struct {
 }
 
 type collectionTerms struct {
-	Enabled   *bool    `yaml:"enabled"`
-	Level     string   `yaml:"level"`
-	Dedicated []string `yaml:"dedicated"`
+	Enabled   *bool       `yaml:"enabled"`
+	Level     string      `yaml:"level"`
+	Dedicated dedications `yaml:"dedicated"`
 }
+
+// dedicatedTypes reads the dedicated structs the project declares.
+func (t collectionTerms) dedicatedTypes() ([]artifact.Identity, error) {
+	return t.Dedicated.identities()
+}
+
+// dedications are the dedicated structs of a project, each written as <import path>.<TypeName>.
+type dedications []string
 
 // Parse validates the content of a configuration file. Unknown keys, axioms and levels are rejected
 // instead of being replaced by defaults.
@@ -143,16 +168,17 @@ func (c *Charter) adoptTerms(axiom string, raw []byte) (*bool, error) {
 	if _, err := collections.Establish(terms.Level, nil); err != nil {
 		return nil, err
 	}
-	dedicated, err := identities(terms.Dedicated)
+	dedicated, err := terms.dedicatedTypes()
 	c.level = terms.Level
 	c.dedicated = dedicated
 	return terms.Enabled, err
 }
 
-func identities(entries []string) ([]artifact.Identity, error) {
-	ids := make([]artifact.Identity, 0, len(entries))
-	problems := make([]error, 0, len(entries))
-	for _, entry := range entries {
+// identities reads every entry, and reports all the malformed ones together.
+func (d dedications) identities() ([]artifact.Identity, error) {
+	ids := make([]artifact.Identity, 0, len(d))
+	problems := make([]error, 0, len(d))
+	for _, entry := range d {
 		id, err := identityOf(entry)
 		ids = append(ids, id)
 		problems = append(problems, err)

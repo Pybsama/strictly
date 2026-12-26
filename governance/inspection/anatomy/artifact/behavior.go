@@ -13,8 +13,12 @@ type Behavior struct {
 	ReturnType string    // ex: "QueryBuilder" (normalizado sem ponteiro/referência)
 	Result     Reference // Forma do primeiro valor devolvido; zero quando não devolve nada
 	Chains     Chains
-	Blocks     []Block
+	Blocks     Blocks
 	Handlings  Handlings
+	Intakes    Intakes   // Manipulações aplicadas aos próprios parâmetros
+	Handovers  Handovers // Campos entregues como argumento a outras funções
+	Forwards   Forwards  // Parâmetros repassados como argumento a outras funções
+	Yields     Access    // Campo ou variável de pacote devolvido como está; zero quando não há
 	Nested     Behaviors
 }
 
@@ -24,9 +28,19 @@ func (b Behavior) EachChain(visit func(Chain)) {
 	b.Nested.EachChain(visit)
 }
 
+// AllBlocks percorre os blocos de controle do primeiro nível deste comportamento.
+func (b Behavior) AllBlocks() iter.Seq[Block] {
+	return b.Blocks.All()
+}
+
 // AllHandlings percorre as manipulações de coleção feitas por este comportamento.
 func (b Behavior) AllHandlings() iter.Seq[Handling] {
 	return b.Handlings.All()
+}
+
+// AllHandovers percorre os campos que este comportamento entrega a outras funções.
+func (b Behavior) AllHandovers() iter.Seq[Handover] {
+	return b.Handovers.All()
 }
 
 // ReturnsTraceable informa se o primeiro valor devolvido leva a algum tipo declarado.
