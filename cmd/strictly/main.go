@@ -31,12 +31,15 @@ const (
 const usage = `strictly — Deterministic architectural & design guardrail for AI-generated code
 
 Usage:
-  strictly check [path] [--axioms=all|id1,id2] [--format=human|agent] [--diff]
+  strictly check [path] [--axioms=all|id1,id2 | --only=id1,id2]
+                 [--format=human|agent] [--diff[=files|lines]]
 
   --axioms  add axioms to the ones the configuration enables, by id or by
             category; all adds every axiom, the opt-in ones included
+  --only    enforce these axioms and no other, whatever the configuration says
   --diff    judge only the files that changed since the last commit: modified,
-            staged or not yet tracked (needs Git)
+            staged or not yet tracked (needs Git). --diff=lines also drops the
+            violations on lines that did not change
   strictly explain <axiom-id>
   strictly axioms
 
@@ -72,8 +75,44 @@ func run(args []string, stdout, stderr io.Writer) int {
 type request struct {
 	target string
 	axioms []string
+	only   []string
 	format string
-	diff   bool
+	diff   diffMode
+}
+
+// diffMode is how much of what changed an audit judges: nothing special, the changed files
+// whole, or only their changed lines.
+type diffMode string
+
+const (
+	diffOff   diffMode = ""
+	diffFiles diffMode = "files"
+	diffLines diffMode = "lines"
+)
+
+// String is the mode as it is written on the command line.
+func (d *diffMode) String() string {
+	return string(*d)
+}
+
+// Set reads --diff (which the flag package hands over as "true"), --diff=files and --diff=lines.
+func (d *diffMode) Set(written string) error {
+	switch written {
+	case "true", string(diffFiles):
+		*d = diffFiles
+	case string(diffLines):
+		*d = diffLines
+	case "false":
+		*d = diffOff
+	default:
+		return fmt.Errorf("unknown diff mode %q (want %q or %q)", written, diffFiles, diffLines)
+	}
+	return nil
+}
+
+// IsBoolFlag lets --diff be written without a value.
+func (d *diffMode) IsBoolFlag() bool {
+	return true
 }
 
 // parseCheck reads the arguments of `check`. Flags may come before or after the path.
@@ -83,7 +122,9 @@ func parseCheck(args []string) (request, error) {
 	axioms := flags.String("axioms", "", "Comma-separated list of axioms to add to the configured ones, or all")
 	format := flags.String("format", formatHuman, "Output format: human | agent")
 
-	diff := flags.Bool("diff", false, "Judge only the files that changed since the last commit")
+	only := flags.String("only", "", "Comma-separated list of the only axioms to enforce")
+	var diff diffMode
+	flags.Var(&diff, "diff", "Judge only what changed since the last commit: files (default) or lines")
 
 	paths, err := positionals(flags, args)
 	if err != nil {
@@ -95,7 +136,7 @@ func parseCheck(args []string) (request, error) {
 	if *format != formatHuman && *format != formatAgent {
 		return request{}, fmt.Errorf("unknown format %q (want %q or %q)", *format, formatHuman, formatAgent)
 	}
-	return request{target: targetAmong(paths), axioms: parseAxiomFilter(*axioms), format: *format, diff: *diff}, nil
+	return request{target: targetAmong(paths), axioms: parseAxiomFilter(*axioms), only: parseAxiomFilter(*only), format: *format, diff: diff}, nil
 }
 
 // positionals parses the flags and returns the arguments that are not flags. The flag package
@@ -131,7 +172,13 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	}
 
 	started := time.Now()
-	judgment, err := audit.Conduct(audit.Scope{TargetPath: asked.target, EnabledAxioms: asked.axioms, ChangedOnly: asked.diff})
+	judgment, err := audit.Conduct(audit.Scope{
+		TargetPath:    asked.target,
+		EnabledAxioms: asked.axioms,
+		OnlyAxioms:    asked.only,
+		ChangedOnly:   asked.diff != diffOff,
+		ChangedLines:  asked.diff == diffLines,
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "audit error: %v\n", err)
 		return exitError

@@ -10,7 +10,7 @@
   - Opt-in, off until enabled: `calisthenics/wrap-primitives` (`primitives`), `calisthenics/no-abbreviations` (`naming`), `calisthenics/small-entities` (`size`), `calisthenics/max-instance-variables` (`state`), `calisthenics/no-getters-setters` (`encapsulation`), each under `governance/axioms/calisthenics/`.
   - `calisthenics/first-class-collections` — `governance/axioms/calisthenics/collections`, with a default and a restrictive level.
 - **Audit:** `governance/compliance/auditing` holds `audit` (the process), `charter` (`.strictly.yaml`), `catalog` (the embedded specifications) and `verdict`. Types are resolved across files and packages through `artifact.Project`. A file that cannot be inspected is an Omission, and an audit with omissions is not an approval.
-- **CLI:** `check [path] [--axioms=...] [--format=human|agent] [--diff]`, `explain <axiom-id>` and `axioms`. Exit codes: `0` approved, `1` rejected, `2` error or incomplete.
+- **CLI:** `check [path] [--axioms=... | --only=...] [--format=human|agent] [--diff[=files|lines]]`, `explain <axiom-id>` and `axioms`. Exit codes: `0` approved, `1` rejected, `2` error or incomplete.
 - **Object Calisthenics:** all nine rules are covered; rules 3, 6, 7, 8 and 9 are opt-in, and rule 5 is the train wreck.
 
 ---
@@ -54,7 +54,7 @@ Other agents can pick up any of the following isolated workstreams without merge
 
 ### Workstream D: Thresholds & Git Diff Filtering (`.strictly.yaml` + `--diff`)
 - **Done:** discovery and strict decoding of `.strictly.yaml`, `enabled` per axiom, the level and dedicated types of first-class collections, `max_depth` for chains and for nesting, `tests` to judge test files, and `strictly check --diff` to audit only the files that changed since the last commit.
-- **Left:** `--diff` judges a changed file whole; narrowing the report to the changed lines is not implemented.
+- `--diff=lines` narrows the report to the changed lines, and `--only` enforces the named axioms alone.
 
 ### Workstream E: Remaining Object Calisthenics Rules
 - **Done:** rules 3, 6, 7, 8 and 9 exist as opt-in axioms; `BOOTSTRAP.md`, section 3, lists them.

@@ -55,6 +55,10 @@ func TestParseCheck(t *testing.T) {
 		{"flags after the path", []string{"pkg", "--format=agent", "--axioms=demeter"}, "pkg [demeter] agent"},
 		{"flags around the path", []string{"-format", "agent", "pkg", "-axioms", "a, b ,,"}, "pkg [a b] agent"},
 		{"all axioms", []string{"--axioms=all"}, ". [all] human"},
+		{"only some axioms", []string{"--only=demeter, calisthenics/no-else"}, ". [] human [demeter calisthenics/no-else] "},
+		{"changed files", []string{"--diff", "pkg"}, "pkg [] human [] files"},
+		{"changed lines", []string{"pkg", "--diff=lines"}, "pkg [] human [] lines"},
+		{"unknown diff mode", []string{"--diff=words"}, "error: invalid"},
 		{"two paths", []string{"a", "b"}, "error: check takes one path"},
 		{"unknown format", []string{"--format=json"}, "error: unknown format"},
 		{"unknown flag", []string{"pkg", "--fromat=agent"}, "error: flag provided but not defined"},
@@ -62,7 +66,7 @@ func TestParseCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			asked, err := parseCheck(tt.args)
-			got := fmt.Sprintf("%s %v %s", asked.target, asked.axioms, asked.format)
+			got := fmt.Sprintf("%s %v %s %v %s", asked.target, asked.axioms, asked.format, asked.only, asked.diff)
 			if err != nil {
 				got = "error: " + err.Error()
 			}
@@ -137,6 +141,8 @@ func TestRun_Check(t *testing.T) {
 			{"check", approved, "--axioms=nonsense"},
 			{"check", filepath.Join(approved, "missing")},
 			{"check", approved, "--diff"},
+			{"check", approved, "--axioms=demeter", "--only=demeter"},
+			{"check", approved, "--only=nonsense"},
 			{"check", workspace(t, map[string]string{"docs/README.md": "# no code\n"})},
 			{"unknown"},
 			{},

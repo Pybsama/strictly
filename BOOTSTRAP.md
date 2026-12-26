@@ -68,6 +68,7 @@ Rule 5 (one dot per line) is covered by `demeter/train-wreck`.
 - `tests` (bool, default `false`), at the top of the file, makes the audit judge `_test.go` files too. They are left out by default. An external test package (`package cart_test`) is a package of its own: it may declare the same names as the package it tests.
 - Decoding is strict: an unknown key, axiom, parameter or level, and a dedicated type that does not exist, are errors. Nothing is silently replaced by a default.
 - An explicit `--axioms` selection adds to the configured one and never takes an axiom away: it switches on an opt-in axiom and brings back one the configuration disables. A category (`calisthenics`) names every axiom under it, and `--axioms=all` names every axiom, the opt-in ones included. A selection that names no axiom is an error.
+- `--only=id1,id2` enforces the axioms it names and no other, whatever the configuration says, opt-in axioms included. It takes ids and categories, and cannot be combined with `--axioms`.
 
 ### Incomplete Audits
 
@@ -94,7 +95,8 @@ Flags of `check` may come before or after the path.
 
 `strictly check --diff [path]` judges only the files under the path that changed since the last commit: modified, staged or not yet tracked, as Git reports them. It is meant for a pre-commit hook and for the loop of an AI agent.
 
-- A changed file is judged whole, not only its changed lines. Types are still resolved across the Project.
+- `--diff` (or `--diff=files`) judges each changed file whole. `--diff=lines` judges the same files and then keeps only the violations that sit on a line that was added or rewritten; a file Git does not track yet is new as a whole. Types are still resolved across the Project.
+- With `--diff=lines`, a violation reported away from the change is dropped: a struct that passes its limit of fields is reported at the type, not at the field that was added.
 - The same files are left out as in a full audit: tests (unless `tests: true`), generated files and the directories that are never walked.
 - When nothing changed, the audit approves with `0 artifacts` and exits `0`.
 - Outside a Git repository, or in one without a commit, it is an error and exits `2`.
@@ -102,7 +104,6 @@ Flags of `check` may come before or after the path.
 ### Known Gaps
 
 - Each specification lists the blind spots of its own axiom.
-- `--diff` judges a changed file whole, not only its changed lines.
 
 ---
 

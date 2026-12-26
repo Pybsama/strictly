@@ -1,6 +1,7 @@
 package audit_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,31 @@ func TestConduct_JudgesOnlyWhatChangedSinceTheLastCommit(t *testing.T) {
 		}
 		if found, _ := changed("ledger/fresh.go"); strings.Join(found, " ") != "ledger/fresh.go" {
 			t.Errorf("one file: got %v, want only that file", found)
+		}
+	})
+
+	t.Run("with changed lines only, a violation on an untouched line is dropped", func(t *testing.T) {
+		git(t, root, "add", "-A")
+		git(t, root, "commit", "-q", "-m", "more")
+		write(t, root, "ledger/fresh.go", "package ledger\n\ntype Pile struct {\n\tname string\n\trows []int\n}\n\nfunc (p *Pile) Add(n int) { p.rows = append(p.rows, n) }\n\nfunc (p *Pile) Wipe() { clear(p.rows) }\n")
+		write(t, root, "ledger/brand.go", "package ledger\n\nfunc (p *Pile) Drop() { clear(p.rows) }\n")
+		lines := func(only bool) []string {
+			judgment, err := audit.Conduct(audit.Scope{TargetPath: root, ChangedOnly: true, ChangedLines: only})
+			if err != nil {
+				t.Fatalf("unexpected audit error: %v", err)
+			}
+			rendered := make([]string, 0, judgment.ViolationCount())
+			for _, v := range judgment.Violations() {
+				rel, _ := filepath.Rel(root, v.At.Path)
+				rendered = append(rendered, fmt.Sprintf("%s:%d", filepath.ToSlash(rel), v.At.Line))
+			}
+			return rendered
+		}
+		if got := strings.Join(lines(false), " "); got != "ledger/brand.go:3 ledger/fresh.go:8 ledger/fresh.go:10" {
+			t.Errorf("whole files: got %q", got)
+		}
+		if got := strings.Join(lines(true), " "); got != "ledger/brand.go:3 ledger/fresh.go:10" {
+			t.Errorf("changed lines: got %q, want the new file whole and only the added line of the other", got)
 		}
 	})
 

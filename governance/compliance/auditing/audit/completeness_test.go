@@ -187,6 +187,26 @@ func TestConduct_ASelectionAddsToTheAxiomsOfTheCharter(t *testing.T) {
 		)
 	})
 
+	t.Run("an exclusive selection enforces what it names and nothing else", func(t *testing.T) {
+		only := func(axioms ...string) []string {
+			judgment, err := audit.Conduct(audit.Scope{TargetPath: project(t, files), OnlyAxioms: axioms})
+			if err != nil {
+				t.Fatalf("unexpected audit error: %v", err)
+			}
+			rendered := make([]string, 0, judgment.ViolationCount())
+			for _, v := range judgment.Violations() {
+				rendered = append(rendered, v.Axiom)
+			}
+			return rendered
+		}
+		assertViolations(t, only("calisthenics/wrap-primitives"), "calisthenics/wrap-primitives", "calisthenics/wrap-primitives")
+		assertViolations(t, only("demeter"))
+		_, err := audit.Conduct(audit.Scope{TargetPath: project(t, files), OnlyAxioms: []string{"demeter"}, EnabledAxioms: []string{"all"}})
+		if err == nil || !strings.Contains(err.Error(), "use one of them") {
+			t.Errorf("got error %v, want the audit to refuse both selections at once", err)
+		}
+	})
+
 	t.Run("the charter switches an opt-in axiom on and a default one off; a selection brings it back", func(t *testing.T) {
 		files[".strictly.yaml"] = `axioms:
   calisthenics/first-class-collections:

@@ -4,6 +4,7 @@ package audit
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -21,7 +22,23 @@ import (
 type Scope struct {
 	TargetPath    string
 	EnabledAxioms Selection
+	OnlyAxioms    Selection // When not empty, the audit enforces these axioms and no other
 	ChangedOnly   bool
+	ChangedLines  bool // With ChangedOnly, keep only the Violations on lines that changed
+}
+
+// narrowed keeps the Violations the Scope asks about: all of them, or only the ones on lines
+// that changed since the last commit.
+func (s Scope) narrowed(found []verdict.Violation) ([]verdict.Violation, error) {
+	if !s.ChangedOnly || !s.ChangedLines {
+		return found, nil
+	}
+	differing := changesUnder(s.TargetPath)
+	changed, err := differing.touched()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(found, func(violation verdict.Violation) bool { return !changed.holds(violation) }), nil
 }
 
 // files lists what the Scope asks to judge, among the files the audit covers.
@@ -67,7 +84,10 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	violations := append(heard.violations(), acrossProject...)
+	violations, err := scope.narrowed(append(heard.violations(), acrossProject...))
+	if err != nil {
+		return verdict.Verdict{}, err
+	}
 	omissions := append(heard.omissions(), unread...)
 
 	slices.SortFunc(violations, byLocation)
@@ -199,12 +219,19 @@ func (s Selection) selects(axiom string) bool {
 
 // recognize rejects a Scope whose explicit selection names no axiom.
 func (s Scope) recognize() error {
-	return s.EnabledAxioms.recognize()
+	if len(s.EnabledAxioms) > 0 && len(s.OnlyAxioms) > 0 {
+		return errors.New("--axioms adds to the configured axioms and --only replaces them: use one of them")
+	}
+	return errors.Join(s.EnabledAxioms.recognize(), s.OnlyAxioms.recognize())
 }
 
 // enforcing decides which axioms an audit enforces: the ones the Charter enables, plus the ones
-// the explicit selection adds. A selection never takes an axiom away.
+// the explicit selection adds. A selection never takes an axiom away. An exclusive selection
+// (OnlyAxioms) replaces all of that: the audit enforces what it names and nothing else.
 func (s Scope) enforcing(terms *charter.Charter) func(string) bool {
+	if len(s.OnlyAxioms) > 0 {
+		return s.OnlyAxioms.selects
+	}
 	return func(axiom string) bool {
 		return s.EnabledAxioms.selects(axiom) || terms.Enables(axiom)
 	}
