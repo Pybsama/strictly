@@ -1,7 +1,7 @@
 # BOOTSTRAP.md — Strictly Architectural & Implementation Guide
 
 ## 1. Project Identity & Mission
-**Repository:** `github.com/djurnel/strictly`  
+**Repository:** `github.com/diurnel/strictly`  
 **Description:** Deterministic architectural & design guardrail for AI-generated code. Enforce your standards in milliseconds and prevent architectural drift before the PR.
 
 ### Core Non-Negotiable Constraints
@@ -115,6 +115,6 @@ Done:
 - Axioms enabled by default: `demeter/train-wreck`, `calisthenics/one-level-indentation`, `calisthenics/no-else`, `calisthenics/first-class-collections`. Opt-in axioms: `calisthenics/wrap-primitives`, `calisthenics/no-abbreviations`, `calisthenics/small-entities`, `calisthenics/max-instance-variables`, `calisthenics/no-getters-setters`.
 - The knowledge base is embedded and served by `catalog`; a test enforces 1:1 parity between specifications and implemented axioms.
 - `.strictly.yaml`, incomplete audits and the exit codes above.
-- Strictly passes its own audit (`make dogfood`) and golangci-lint (`make lint`: complexity budget, dependency direction between packages, correctness, idiom and doc comments); a `pre-commit` hook runs both.
+- Strictly passes its own audit (`make dogfood`) and golangci-lint (`make lint`: complexity budget, dependency direction between packages, correctness, idiom and doc comments); a `pre-commit` hook runs both. The `check` workflow in `.github/workflows` runs `make check` on every push to `main` and on every pull request.
 
 All nine rules of Object Calisthenics are covered. Strictly does not hold its own code to the opt-in axioms.

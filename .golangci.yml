@@ -115,23 +115,23 @@ linters:
             - "**/governance/inspection/**"
           allow:
             - $gostd
-            - github.com/djurnel/strictly/governance/inspection
+            - github.com/diurnel/strictly/governance/inspection
         axioms:
           # An axiom judges the inspection model and nothing else.
           files:
             - "**/governance/axioms/**"
           allow:
             - $gostd
-            - github.com/djurnel/strictly/governance/inspection
-            - github.com/djurnel/strictly/governance/axioms
+            - github.com/diurnel/strictly/governance/inspection
+            - github.com/diurnel/strictly/governance/axioms
         dialects:
           # A dialect translates source into the inspection model; it never sees an axiom.
           files:
             - "**/dialects/**"
           allow:
             - $gostd
-            - github.com/djurnel/strictly/governance/inspection
-            - github.com/djurnel/strictly/dialects
+            - github.com/diurnel/strictly/governance/inspection
+            - github.com/diurnel/strictly/dialects
     errcheck:
       # Writing the report to the terminal: there is nowhere to report a failed write.
       exclude-functions:
@@ -176,10 +176,10 @@ formatters:
     gofmt:
       simplify: true
     gofumpt:
-      module-path: github.com/djurnel/strictly
+      module-path: github.com/diurnel/strictly
     goimports:
       local-prefixes:
-        - github.com/djurnel/strictly
+        - github.com/diurnel/strictly
   exclusions:
     generated: strict
     paths:

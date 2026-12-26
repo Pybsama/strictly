@@ -3,7 +3,7 @@ package trust
 import (
 	"fmt"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Exposure representa o instante em que a carteira é entregue a um estranho.

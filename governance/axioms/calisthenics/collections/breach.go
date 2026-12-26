@@ -5,7 +5,7 @@ package collections
 import (
 	"fmt"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 var verbs = map[artifact.HandlingKind]string{

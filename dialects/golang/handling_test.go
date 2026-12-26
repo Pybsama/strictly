@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/dialects/golang"
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/dialects/golang"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 const cartPreamble = `

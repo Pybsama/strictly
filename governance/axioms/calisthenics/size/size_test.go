@@ -3,8 +3,8 @@ package size_test
 import (
 	"testing"
 
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/size"
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/size"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 func fileOf(path string, behaviors ...artifact.Behavior) *artifact.Artifact {

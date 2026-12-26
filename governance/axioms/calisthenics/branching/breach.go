@@ -4,7 +4,7 @@ package branching
 import (
 	"fmt"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Breach representa o uso de uma ramificação else onde uma cláusula de guarda deveria existir.

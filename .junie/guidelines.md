@@ -1,7 +1,7 @@
 # Project Guidelines — strictly
 
 ## 1. Core Identity & Mission
-**Module:** `github.com/djurnel/strictly`  
+**Module:** `github.com/diurnel/strictly`  
 **Purpose:** Deterministic architectural & design guardrail for AI-generated code. Enforce software engineering standards in milliseconds and prevent architectural drift before the PR.
 
 ---

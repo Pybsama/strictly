@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/djurnel/strictly/dialects/golang"
+	"github.com/diurnel/strictly/dialects/golang"
 )
 
 func TestModuleOf(t *testing.T) {

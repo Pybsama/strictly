@@ -37,6 +37,8 @@ The linters in `.golangci.yml` are a gate: a rule of the project that every line
 
 The `pre-commit` hook in `.githooks` runs the same two checks. Git does not enable versioned hooks on clone, so run `make install-githooks` once after cloning.
 
+The `check` workflow in `.github/workflows/check.yml` runs `make check` on every push to `main` and on every pull request.
+
 ### Documentation review
 
 Every change ends with a review of the documentation, before the commit. Read each document the change could have made false and update it in the same commit; when nothing needs to change, say so in your final report instead of skipping the review.
@@ -45,9 +47,9 @@ Every change ends with a review of the documentation, before the commit. Read ea
 |---|---|
 | What an axiom detects, ignores or accepts as configuration | Its specification in `knowledge/<category>/`, including the blind spots and the parameters the audit actually reads |
 | A domain term: added, renamed or given a new meaning | `GLOSSARY.md` |
-| The CLI, the exit codes, `.strictly.yaml` or how an audit behaves | `BOOTSTRAP.md` (section 3) and the usage text in `cmd/strictly/main.go` |
+| The CLI, the exit codes, `.strictly.yaml` or how an audit behaves | `BOOTSTRAP.md` (section 3), `README.md` and the usage text in `cmd/strictly/main.go` |
 | Packages, their layout or their dependencies | `.junie/guidelines.md`, `BOOTSTRAP.md` (section 2) and `.agents/skills/` |
 | What is done and what is left | `HANDOFF.md` and `BOOTSTRAP.md` (section 4) |
-| The checks, the linters, the hooks or the Makefile | This file, `HANDOFF.md` (section 1), `.junie/guidelines.md` (section 5) and `.agents/skills/strictly-dogfood/SKILL.md` |
+| The checks, the linters, the hooks, the CI workflow or the Makefile | This file, `README.md` (Development), `HANDOFF.md` (section 1), `.junie/guidelines.md` (section 5) and `.agents/skills/strictly-dogfood/SKILL.md` |
 
 A specification states only what the audit does. A behavior that is planned but not implemented is written as not implemented, never as a rule or a parameter.

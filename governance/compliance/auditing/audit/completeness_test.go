@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
-	"github.com/djurnel/strictly/governance/compliance/auditing/audit"
-	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/diurnel/strictly/governance/compliance/auditing/audit"
+	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 )
 
 // judge audits target and fails the test when the audit itself cannot run.

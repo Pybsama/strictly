@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Inspect translates a Go source file into a language-agnostic artifact.Artifact.

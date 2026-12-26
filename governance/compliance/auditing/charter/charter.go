@@ -15,14 +15,14 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/indentation"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/naming"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/size"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/state"
-	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
-	"github.com/djurnel/strictly/governance/compliance/auditing/catalog"
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/indentation"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/naming"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/size"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/state"
+	"github.com/diurnel/strictly/governance/axioms/demeter/trust"
+	"github.com/diurnel/strictly/governance/compliance/auditing/catalog"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // FileName is the configuration file looked up at the root of the Git repository,

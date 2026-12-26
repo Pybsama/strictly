@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/djurnel/strictly/governance/compliance/auditing/audit"
-	"github.com/djurnel/strictly/governance/compliance/auditing/catalog"
-	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
+	"github.com/diurnel/strictly/governance/compliance/auditing/audit"
+	"github.com/diurnel/strictly/governance/compliance/auditing/catalog"
+	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 )
 
 // Exit codes of the command.

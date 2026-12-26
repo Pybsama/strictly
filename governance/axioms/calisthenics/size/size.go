@@ -4,7 +4,7 @@ package size
 import (
 	"fmt"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Axiom identifica o axioma julgado por este pacote.

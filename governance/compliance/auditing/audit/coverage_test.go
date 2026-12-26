@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/branching"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/indentation"
-	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/branching"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/indentation"
+	"github.com/diurnel/strictly/governance/axioms/demeter/trust"
 )
 
 func TestConduct_SeesControlFlowInsideClausesAndClosures(t *testing.T) {

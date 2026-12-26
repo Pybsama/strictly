@@ -3,8 +3,8 @@ package trust_test
 import (
 	"testing"
 
-	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/axioms/demeter/trust"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 func TestDetect(t *testing.T) {

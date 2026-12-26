@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
-	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
-	"github.com/djurnel/strictly/governance/compliance/auditing/audit"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/diurnel/strictly/governance/axioms/demeter/trust"
+	"github.com/diurnel/strictly/governance/compliance/auditing/audit"
 )
 
 const goMod = "module example.com/shop\n\ngo 1.27\n"

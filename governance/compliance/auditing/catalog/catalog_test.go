@@ -5,16 +5,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/branching"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/encapsulation"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/indentation"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/naming"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/primitives"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/size"
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/state"
-	"github.com/djurnel/strictly/governance/axioms/demeter/trust"
-	"github.com/djurnel/strictly/governance/compliance/auditing/catalog"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/branching"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/encapsulation"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/indentation"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/naming"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/primitives"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/size"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/state"
+	"github.com/diurnel/strictly/governance/axioms/demeter/trust"
+	"github.com/diurnel/strictly/governance/compliance/auditing/catalog"
 )
 
 func TestCatalog_MatchesImplementedAxioms(t *testing.T) {

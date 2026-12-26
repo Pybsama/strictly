@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/compliance/auditing/charter"
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/compliance/auditing/charter"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 func TestParse_ReadsTheTermsOfEachAxiom(t *testing.T) {

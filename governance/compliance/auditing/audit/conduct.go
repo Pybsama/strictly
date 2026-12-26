@@ -11,10 +11,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/djurnel/strictly/dialects/golang"
-	"github.com/djurnel/strictly/governance/compliance/auditing/catalog"
-	"github.com/djurnel/strictly/governance/compliance/auditing/charter"
-	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
+	"github.com/diurnel/strictly/dialects/golang"
+	"github.com/diurnel/strictly/governance/compliance/auditing/catalog"
+	"github.com/diurnel/strictly/governance/compliance/auditing/charter"
+	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 )
 
 // Scope is what an Audit is asked to judge: a path, optionally an explicit selection of axioms,

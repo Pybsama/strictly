@@ -5,7 +5,7 @@ import (
 	"go/token"
 	"maps"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // mutatingBuiltins are the builtins that change the collection given as their first argument.

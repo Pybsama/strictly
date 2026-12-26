@@ -3,7 +3,7 @@ package indentation
 import (
 	"iter"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Detect audita todos os comportamentos de um Artifact contra o Ceiling de indentação.

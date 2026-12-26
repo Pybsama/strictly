@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/compliance/auditing/audit"
+	"github.com/diurnel/strictly/governance/compliance/auditing/audit"
 )
 
 // Strictly must pass its own axioms: a guardrail that breaks the rules it enforces has no standing.

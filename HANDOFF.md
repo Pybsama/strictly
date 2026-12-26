@@ -1,7 +1,7 @@
 # HANDOFF.md — Agent State Transfer & Parallel Delegation
 
 ## 1. Current Repository State
-- **Module:** `github.com/djurnel/strictly` (Go 1.27+, `CGO_ENABLED=0`). One dependency: `go.yaml.in/yaml/v3`, pure Go.
+- **Module:** `github.com/diurnel/strictly` (Go 1.27+, `CGO_ENABLED=0`). One dependency: `go.yaml.in/yaml/v3`, pure Go.
 - **Checks that must pass:** `go test -race ./...`, `make lint` (golangci-lint: complexity budget of 10 cyclomatic and 10 cognitive, dependency direction between packages, correctness, idiom, doc comments and formatting) and `make dogfood` (Strictly auditing itself). `make check` runs all of them with `go vet`. The `pre-commit` hook in `.githooks` runs the last two; enable it with `make install-githooks`.
 - **Implemented axioms:**
   - `demeter/train-wreck` — `governance/axioms/demeter/trust`.

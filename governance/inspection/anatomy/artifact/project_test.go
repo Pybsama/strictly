@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 var (

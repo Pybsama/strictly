@@ -1,6 +1,6 @@
 package trust
 
-import "github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+import "github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 
 // Detect executa a auditoria da Lei de Demeter sobre um Artifact.
 // O Project resolve a quem cada salto de uma cadeia é feito, e o tipo dono de cada método, que

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/state"
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/state"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 func structOf(name string, fields ...string) artifact.TypeSpec {

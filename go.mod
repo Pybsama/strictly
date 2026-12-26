@@ -1,4 +1,4 @@
-module github.com/djurnel/strictly
+module github.com/diurnel/strictly
 
 go 1.27
 

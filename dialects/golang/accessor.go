@@ -5,7 +5,7 @@ import (
 	"go/token"
 	"slices"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // accessorOf recognizes a method whose whole body returns one field of its receiver

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/axioms/calisthenics/collections"
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 const shop = "example.com/shop"

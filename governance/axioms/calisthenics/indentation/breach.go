@@ -5,7 +5,7 @@ package indentation
 import (
 	"fmt"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Breach representa um comportamento que se transformou em código "flecha" (arrow code).

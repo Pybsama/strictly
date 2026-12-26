@@ -1,0 +1,30 @@
+# Runs on every push to main and on every pull request what `make check` runs locally:
+# go vet, the lint gate, the tests with the race detector and Strictly's audit of its own code.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # golangci-lint is built from source by the Makefile, with the Go version of go.mod.
+      # The build takes minutes, so the binary is kept until the Makefile changes.
+      - uses: actions/cache@v4
+        with:
+          path: bin/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ hashFiles('Makefile', 'go.mod') }}
+
+      - run: make check

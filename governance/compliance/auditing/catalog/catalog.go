@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/djurnel/strictly/knowledge"
+	"github.com/diurnel/strictly/knowledge"
 )
 
 const specSuffix = ".md"

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/djurnel/strictly/governance/compliance/auditing/audit"
+	"github.com/diurnel/strictly/governance/compliance/auditing/audit"
 )
 
 // git runs a Git command in the repository of a test and fails the test when it cannot.

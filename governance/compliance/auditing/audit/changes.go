@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
+	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 )
 
 // changes lists the files of a directory that differ from the last commit, as Git tells them.

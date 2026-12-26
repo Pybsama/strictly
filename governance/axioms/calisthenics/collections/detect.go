@@ -3,7 +3,7 @@ package collections
 import (
 	"slices"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Detect audita um Artifact contra a Custody: toda manipulação de um campo de coleção deve

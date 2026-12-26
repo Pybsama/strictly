@@ -3,7 +3,7 @@ package golang
 import (
 	"path"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // functions is a set of function names of one package.

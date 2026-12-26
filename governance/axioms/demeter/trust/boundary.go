@@ -1,7 +1,7 @@
 // Package trust julga o axioma demeter/train-wreck: um comportamento não fala com estranhos.
 package trust
 
-import "github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+import "github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 
 // Axiom identifica o axioma julgado por este pacote.
 const Axiom = "demeter/train-wreck"

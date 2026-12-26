@@ -3,7 +3,7 @@ package branching
 import (
 	"iter"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Detect inspeciona os blocos condicionais de um Artifact em busca de ramos else.

@@ -3,7 +3,7 @@ package naming
 import (
 	"fmt"
 
-	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
 // Breach é um nome declarado que o Glossary recusa.
