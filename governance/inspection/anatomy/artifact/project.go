@@ -16,10 +16,12 @@ type Identity struct {
 	Name    string
 }
 
+// IsZero informa se a Identity não identifica tipo algum.
 func (i Identity) IsZero() bool {
 	return i == Identity{}
 }
 
+// String escreve a Identity como <pacote>.<Nome>.
 func (i Identity) String() string {
 	return i.Package + "." + i.Name
 }
@@ -66,10 +68,12 @@ func (n Nature) IsDeclared() bool {
 	return n.Declaration.IsDeclared()
 }
 
+// IsStruct informa se a natureza é uma estrutura declarada no Project.
 func (n Nature) IsStruct() bool {
 	return n.Shape == ShapeStruct
 }
 
+// IsCollection informa se a natureza é uma coleção, direta ou de tipo próprio.
 func (n Nature) IsCollection() bool {
 	return n.Shape == ShapeCollection
 }

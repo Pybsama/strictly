@@ -24,8 +24,9 @@ func judge(t *testing.T, root, target string, axioms ...string) verdict.Verdict 
 // found renders each violation of an audit as "file:line axiom".
 func found(t *testing.T, root, target string, axioms ...string) []string {
 	t.Helper()
-	var rendered []string
-	for _, v := range judge(t, root, target, axioms...).Violations() {
+	violations := judge(t, root, target, axioms...).Violations()
+	rendered := make([]string, 0, len(violations))
+	for _, v := range violations {
 		rel, _ := filepath.Rel(root, v.At.Path)
 		rendered = append(rendered, fmt.Sprintf("%s:%d %s", filepath.ToSlash(rel), v.At.Line, v.Axiom))
 	}
@@ -40,7 +41,7 @@ func TestConduct_ReportsFilesThatCouldNotBeInspected(t *testing.T) {
 		"clean/clean.go": "package clean\n\nfunc Clean() {}\n",
 	})
 	omitted := func(judgment verdict.Verdict) []string {
-		var rendered []string
+		rendered := make([]string, 0, len(judgment.Omissions()))
 		for _, omission := range judgment.Omissions() {
 			rel, _ := filepath.Rel(root, omission.Path)
 			rendered = append(rendered, filepath.ToSlash(rel))

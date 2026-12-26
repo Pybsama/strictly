@@ -1,3 +1,5 @@
+// Package collections julga o axioma calisthenics/first-class-collections:
+// toda coleção tem um tipo próprio, dono de todo o comportamento sobre ela.
 package collections
 
 import (
@@ -24,6 +26,7 @@ type Breach struct {
 	At         artifact.Location
 }
 
+// Guidance retorna a orientação concisa de correção.
 func (b Breach) Guidance() string {
 	if b.Behavior == "" {
 		return fmt.Sprintf(

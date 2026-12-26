@@ -19,11 +19,18 @@ references:
 
 ## 2. Deterministic Heuristic (Algorithm)
 1. Traverse all `ControlBlock` nodes inside each `artifact.Behavior`.
-2. **Violation Condition:** Whenever a conditional node has a non-nil `ElseBranch` (or `else if` when `allow_else_if` is false), report a violation at the `else` token's location.
+2. **Violation Condition:** Whenever a conditional node has a non-nil `ElseBranch`, `else if` included, report a violation where the branch after the `else` keyword starts.
 3. **`else if` chains:** every `else` of a chain is a violation of its own. `if a {} else if b {} else {}` reports two.
 4. **Where conditionals are looked for:** everywhere in the behavior, including the clauses of a `switch` or `select`, bare blocks, labeled statements and the bodies of function literals (closures).
 
-## 3. Refactoring Guide (For AI Agents & Developers)
+## 3. Configuration Parameters
+Configured in `.strictly.yaml` under `axioms`:
+
+- `enabled` (bool, default: `true`)
+
+There is no option to allow `else if`.
+
+## 4. Refactoring Guide (For AI Agents & Developers)
 Use **Guard Clauses** (early return) for validation/edge cases, or **Polymorphism / Strategy** when branching on object types or states.
 
 ### ❌ Violation Example

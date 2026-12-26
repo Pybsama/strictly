@@ -1,0 +1,59 @@
+# HANDOFF.md — Agent State Transfer & Parallel Delegation
+
+## 1. Current Repository State
+- **Module:** `github.com/djurnel/strictly` (Go 1.27+, `CGO_ENABLED=0`). One dependency: `go.yaml.in/yaml/v3`, pure Go.
+- **Checks that must pass:** `go test -race ./...`, `make lint` (golangci-lint: complexity budget of 10 cyclomatic and 10 cognitive, dependency direction between packages, correctness, idiom, doc comments and formatting) and `make dogfood` (Strictly auditing itself). `make check` runs all of them with `go vet`. The `pre-commit` hook in `.githooks` runs the last two; enable it with `make install-githooks`.
+- **Implemented axioms:**
+  - `demeter/train-wreck` — `governance/axioms/demeter/trust`.
+  - `calisthenics/one-level-indentation` — `governance/axioms/calisthenics/indentation`.
+  - `calisthenics/no-else` — `governance/axioms/calisthenics/branching`.
+  - `calisthenics/first-class-collections` — `governance/axioms/calisthenics/collections`, with a default and a restrictive level.
+- **Audit:** `governance/compliance/auditing` holds `audit` (the process), `charter` (`.strictly.yaml`), `catalog` (the embedded specifications) and `verdict`. Types are resolved across files and packages through `artifact.Project`. A file that cannot be inspected is an Omission, and an audit with omissions is not an approval.
+- **CLI:** `check [path] [--axioms=...] [--format=human|agent]`, `explain <axiom-id>` and `axioms`. Exit codes: `0` approved, `1` rejected, `2` error or incomplete.
+- **Not implemented:** Object Calisthenics rules 3, 6, 7, 8 and 9. See `BOOTSTRAP.md`, section 4.
+
+---
+
+## 2. Ubiquitous Language Quick Reference
+`GLOSSARY.md` is the source of truth; use its terms and avoid the synonyms it lists. Never use technical suffixes (`Service`, `Handler`, `Parser`, `Engine`, `DTO`, `VO`). Always use single-word Go packages. The terms met most often in the code:
+- `Artifact`: Normalized representation of a source file (`governance/inspection/anatomy/artifact`).
+- `Behavior`: Function or method belonging to an `Artifact`.
+- `Chain`: Collaboration call sequence (`Initiator` + `Steps`) evaluated for stranger depth.
+- `Block`: Control structure that opens a level of nesting.
+- `Handling`: Mutation, iteration or aggregation applied to a collection field.
+- `Project`: The code an audit may consult to resolve types, ending where external libraries begin.
+- `Boundary` / `Ceiling` / `Policy` / `Custody`: Aggregate roots defining design thresholds.
+- `Verdict`: Final judgment: approved, rejected with `Violations`, or incomplete with `Omissions`.
+- `Charter`: The terms a project sets for its audits in `.strictly.yaml`.
+- `Dialect`: Language-specific translator (`dialects/golang`, future `dialects/typescript`, `dialects/python`).
+
+---
+
+## 3. Ready-to-Delegate Work Packages (Parallelizable)
+
+Other agents can pick up any of the following isolated workstreams without merge conflicts:
+
+### Workstream A: Multi-Language Support via WebAssembly (`dialects/treesitter` + `dialects/typescript`)
+- **Goal:** Add TypeScript support while preserving `CGO_ENABLED=0`.
+- **Approach:** Use pure Go WASM runtime to execute the official Tree-sitter TypeScript WASM grammar and map classes, fields, methods, control blocks, call chains and collection handlings into `artifact.Artifact`. The audit is wired to the Go dialect only: file discovery, package identity and project reach live in `dialects/golang` and `governance/compliance/auditing/audit` and need a seam first.
+- **Acceptance Criteria:** `dialects/typescript/typescript_test.go` passes with `CGO_ENABLED=0 go test -race ./...`.
+
+### Workstream B: Architectural Boundary Axiom (`governance/axioms/architecture/layers`)
+- **Goal:** Enforce Clean Architecture / DDD dependency rules (e.g., `governance/` must NEVER import `dialects/` or `cmd/`).
+- **Approach:**
+  1. Write `knowledge/architecture/layer-boundaries.md`.
+  2. Use `artifact.Artifact.Imports` and `Package`, which the Go dialect and the audit already populate.
+  3. Implement `governance/axioms/architecture/layers`, reading layer rules from `.strictly.yaml` through `charter`.
+
+### Workstream C: Complexity Metrics (`governance/axioms/complexity/cyclomatic` & `cognitive`)
+- **Goal:** Implement deterministic McCabe Cyclomatic Complexity and SonarSource Cognitive Complexity (penalizing nested control blocks) using `artifact.Block`.
+- **Approach:** Write academic specs in `knowledge/complexity/` first, then implement `O(N)` evaluators over `Behavior.Blocks`. `Block` does not record boolean operators or the number of `case` clauses, which both metrics count.
+- **Today:** Strictly's own code is held to these two metrics by golangci-lint (`make lint`), not by axioms.
+- **Also today:** the dependency rules of Workstream B are enforced on Strictly's own code by `depguard` in `.golangci.yml`.
+
+### Workstream D: Thresholds & Git Diff Filtering (`.strictly.yaml` + `--diff`)
+- **Goal:** Read the thresholds the specifications mention (`max_depth`, `allow_fluent`) from `.strictly.yaml`, and run `strictly check --diff` to audit only modified/staged files in AI agent pre-commit loops.
+- **Done already:** discovery and strict decoding of `.strictly.yaml`, `enabled` per axiom, and the level and dedicated types of first-class collections.
+
+### Workstream E: Remaining Object Calisthenics Rules
+- **Goal:** Rules 3, 6, 7, 8 and 9. `BOOTSTRAP.md`, section 4, lists what each one needs; rule 8 is the cheapest.

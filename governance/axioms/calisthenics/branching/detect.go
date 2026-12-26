@@ -8,35 +8,34 @@ func Detect(policy Policy, target *artifact.Artifact) []Breach {
 		return nil
 	}
 
-	var breaches []Breach
+	var found findings
 	for behavior := range target.AllBehaviors() {
-		breaches = append(breaches, inspectBlocks(behavior.Name, behavior.Blocks)...)
+		found.inspectBlocks(behavior.Name, behavior.Blocks)
 	}
-	return breaches
+	return found
 }
 
-func inspectBlocks(behaviorName string, blocks []artifact.Block) []Breach {
-	var breaches []Breach
+// findings acumula as quebras à medida que os blocos de um Artifact são percorridos.
+type findings []Breach
+
+func (f *findings) inspectBlocks(behaviorName string, blocks []artifact.Block) {
 	for _, block := range blocks {
-		breaches = append(breaches, inspectBlock(behaviorName, block)...)
+		f.inspectBlock(behaviorName, block)
 	}
-	return breaches
 }
 
 // inspectBlock reporta o else do próprio bloco e depois desce pelos dois ramos.
 // O ramo else é inspecionado como bloco: em um `else if`, ele carrega o seu próprio else.
-func inspectBlock(behaviorName string, block artifact.Block) []Breach {
-	var breaches []Breach
+func (f *findings) inspectBlock(behaviorName string, block artifact.Block) {
 	if block.HasElse {
-		breaches = append(breaches, Breach{
+		*f = append(*f, Breach{
 			Axiom:    Axiom,
 			Behavior: behaviorName,
 			At:       block.ElseAt,
 		})
 	}
-	breaches = append(breaches, inspectBlocks(behaviorName, block.Children)...)
+	f.inspectBlocks(behaviorName, block.Children)
 	if block.ElseBranch != nil {
-		breaches = append(breaches, inspectBlock(behaviorName, *block.ElseBranch)...)
+		f.inspectBlock(behaviorName, *block.ElseBranch)
 	}
-	return breaches
 }

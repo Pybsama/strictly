@@ -99,26 +99,37 @@ func unwindChain(expr ast.Expr, steps []string) (origin, []string) {
 		return unwindChain(node.Fun, steps)
 	case *ast.SelectorExpr:
 		return unwindChain(node.X, append([]string{node.Sel.Name}, steps...))
-	case *ast.ParenExpr:
-		return unwindChain(node.X, steps)
-	case *ast.StarExpr:
-		return unwindChain(node.X, steps)
-	case *ast.UnaryExpr:
-		return unwindChain(node.X, steps)
-	case *ast.TypeAssertExpr:
-		return unwindChain(node.X, steps)
-	case *ast.IndexExpr:
-		return unwindChain(node.X, steps)
-	case *ast.IndexListExpr:
-		return unwindChain(node.X, steps)
-	case *ast.SliceExpr:
-		return unwindChain(node.X, steps)
 	case *ast.CompositeLit:
 		return origin{name: literalName(node), pos: node.Pos()}, steps
 	case *ast.Ident:
 		return origin{name: node.Name, pos: node.Pos(), isIdentifier: true}, steps
 	}
+	if wrapped, isWrapper := wrappedBy(expr); isWrapper {
+		return unwindChain(wrapped, steps)
+	}
 	return origin{}, nil
+}
+
+// wrappedBy returns the expression inside a form that does not change which value a chain is
+// called on: (x), *x, &x, x.(T), x[i], x[i, j] and x[a:b].
+func wrappedBy(expr ast.Expr) (ast.Expr, bool) {
+	switch node := expr.(type) {
+	case *ast.ParenExpr:
+		return node.X, true
+	case *ast.StarExpr:
+		return node.X, true
+	case *ast.UnaryExpr:
+		return node.X, true
+	case *ast.TypeAssertExpr:
+		return node.X, true
+	case *ast.IndexExpr:
+		return node.X, true
+	case *ast.IndexListExpr:
+		return node.X, true
+	case *ast.SliceExpr:
+		return node.X, true
+	}
+	return nil, false
 }
 
 // literalName names the type built by a composite literal (Cart{} => Cart, shop.Cart{} => Cart).

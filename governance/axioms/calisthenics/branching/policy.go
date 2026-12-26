@@ -1,5 +1,6 @@
 package branching
 
+// Axiom identifica o axioma julgado por este pacote.
 const Axiom = "calisthenics/no-else"
 
 // Policy governa o uso de cláusulas de guarda em vez de ramificações else.

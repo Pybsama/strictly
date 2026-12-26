@@ -3,6 +3,7 @@ package artifact
 // Shape classifica a forma estrutural de um tipo.
 type Shape string
 
+// Formas estruturais que uma Reference pode ter.
 const (
 	ShapeStruct     Shape = "STRUCT"
 	ShapeCollection Shape = "COLLECTION"

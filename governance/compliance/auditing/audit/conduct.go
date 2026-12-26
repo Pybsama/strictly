@@ -1,3 +1,5 @@
+// Package audit conducts an Audit: it inspects a target, judges it against the enabled
+// axioms and issues the Verdict.
 package audit
 
 import (
@@ -15,6 +17,7 @@ import (
 	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
 )
 
+// Scope is what an Audit is asked to judge: a path, and optionally an explicit selection of axioms.
 type Scope struct {
 	TargetPath    string
 	EnabledAxioms []string

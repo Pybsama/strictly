@@ -8,37 +8,38 @@ func Detect(ceiling Ceiling, target *artifact.Artifact) []Breach {
 		return nil
 	}
 
-	var breaches []Breach
+	var found findings
 	for behavior := range target.AllBehaviors() {
-		breaches = append(breaches, walkBlocks(ceiling, behavior.Name, behavior.Blocks, 1)...)
+		found.walkBlocks(ceiling, behavior.Name, behavior.Blocks, 1)
 	}
-	return breaches
+	return found
 }
 
-func walkBlocks(ceiling Ceiling, behaviorName string, blocks []artifact.Block, depth int) []Breach {
-	var breaches []Breach
+// findings acumula as quebras à medida que os blocos de um Artifact são percorridos.
+type findings []Breach
+
+func (f *findings) walkBlocks(ceiling Ceiling, behaviorName string, blocks []artifact.Block, depth int) {
 	for _, block := range blocks {
-		breaches = append(breaches, walkBlock(ceiling, behaviorName, block, depth)...)
+		f.walkBlock(ceiling, behaviorName, block, depth)
 	}
-	return breaches
 }
 
 // walkBlock reporta o bloco que passa do Ceiling ou desce pelos seus dois ramos.
 // O ramo else fica no mesmo nível de decisão do if, inclusive ao longo de uma cadeia de `else if`.
-func walkBlock(ceiling Ceiling, behaviorName string, block artifact.Block, depth int) []Breach {
+func (f *findings) walkBlock(ceiling Ceiling, behaviorName string, block artifact.Block, depth int) {
 	if ceiling.ExceededBy(depth) {
 		// Não reporta filhos do mesmo bloco já violado para evitar ruído de tokens
-		return []Breach{{
+		*f = append(*f, Breach{
 			Axiom:       Axiom,
 			Behavior:    behaviorName,
 			ActualDepth: depth,
 			MaxAllowed:  ceiling.maxDepth,
 			At:          block.At,
-		}}
+		})
+		return
 	}
-	breaches := walkBlocks(ceiling, behaviorName, block.Children, depth+1)
+	f.walkBlocks(ceiling, behaviorName, block.Children, depth+1)
 	if block.ElseBranch != nil {
-		breaches = append(breaches, walkBlock(ceiling, behaviorName, *block.ElseBranch, depth)...)
+		f.walkBlock(ceiling, behaviorName, *block.ElseBranch, depth)
 	}
-	return breaches
 }

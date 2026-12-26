@@ -1,6 +1,10 @@
 package collections
 
-import "github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+import (
+	"slices"
+
+	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
+)
 
 // Detect audita um Artifact contra a Custody: toda manipulação de um campo de coleção deve
 // acontecer no seu tipo dedicado e, no nível restritivo, a coleção direta deve estar isolada.
@@ -49,17 +53,14 @@ func (c Custody) misplacedBy(
 	return []Breach{misplaced(behavior, handling, possession, home)}
 }
 
+// crowdedIn devolve uma quebra para cada coleção direta que divide a estrutura com outros campos.
 func crowdedIn(project *artifact.Project, target *artifact.Artifact, spec artifact.TypeSpec) []Breach {
-	var breaches []Breach
-	for _, possession := range project.Possessions(target, spec) {
-		breaches = append(breaches, crowdedBy(possession)...)
+	offenders := slices.DeleteFunc(project.Possessions(target, spec), func(possession artifact.Possession) bool {
+		return !possession.HoldsDirectCollection() || possession.Companions() == 0
+	})
+	breaches := make([]Breach, 0, len(offenders))
+	for _, possession := range offenders {
+		breaches = append(breaches, crowded(possession))
 	}
 	return breaches
-}
-
-func crowdedBy(possession artifact.Possession) []Breach {
-	if !possession.HoldsDirectCollection() || possession.Companions() == 0 {
-		return nil
-	}
-	return []Breach{crowded(possession)}
 }

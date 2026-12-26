@@ -1,3 +1,4 @@
+// Package golang is the Dialect that translates Go source into Artifacts, using go/ast alone.
 package golang
 
 import (

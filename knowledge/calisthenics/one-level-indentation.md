@@ -30,7 +30,16 @@ references:
 - **A bare block (`{ ... }`) and a labeled statement** are transparent: they neither open a level nor hide what is inside them.
 - **The header of a statement** (the init, condition or range expression) belongs to the level of the statement itself, not to its body.
 
-## 3. Refactoring Guide (For AI Agents & Developers)
+Known blind spot: a function literal assigned to a package-level variable (`var handle = func() { ... }`) is not a `Behavior` and is not inspected.
+
+## 3. Configuration Parameters
+Configured in `.strictly.yaml` under `axioms`:
+
+- `enabled` (bool, default: `true`)
+
+`max_depth` is fixed at `1`; it is not read from the configuration yet.
+
+## 4. Refactoring Guide (For AI Agents & Developers)
 Apply **Extract Method** (Composing Methods): give each nested loop or conditional block a descriptive name that reveals *what* it does rather than *how* it iterates.
 
 ### ❌ Violation Example

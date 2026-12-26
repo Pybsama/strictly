@@ -38,8 +38,9 @@ func handlingsOf(t *testing.T, behavior, body string) []string {
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
-	var rendered []string
-	for _, h := range findBehavior(t, art, behavior).Handlings {
+	handlings := findBehavior(t, art, behavior).Handlings
+	rendered := make([]string, 0, len(handlings))
+	for _, h := range handlings {
 		rendered = append(rendered, fmt.Sprintf("%s %s.%s", h.Kind, rootOf(h.Subject), strings.Join(h.Subject.Path, ".")))
 	}
 	return rendered

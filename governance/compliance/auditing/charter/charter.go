@@ -40,17 +40,17 @@ func (e exemptions) exempt(axiom string) {
 }
 
 // Enables reports whether the project keeps an axiom enabled.
-func (c Charter) Enables(axiom string) bool {
+func (c *Charter) Enables(axiom string) bool {
 	return !c.disabled[axiom]
 }
 
 // CollectionLevel returns the configured level of first-class-collections; empty means default.
-func (c Charter) CollectionLevel() string {
+func (c *Charter) CollectionLevel() string {
 	return c.level
 }
 
 // DedicatedTypes returns the structs with auxiliary fields declared as First-Class Collections.
-func (c Charter) DedicatedTypes() []artifact.Identity {
+func (c *Charter) DedicatedTypes() []artifact.Identity {
 	return c.dedicated
 }
 
@@ -105,7 +105,7 @@ func Parse(raw []byte) (Charter, error) {
 // charter turns the document into a Charter, reporting every invalid axiom entry at once.
 func (d document) charter() (Charter, error) {
 	terms := Charter{disabled: exemptions{}}
-	var problems []error
+	problems := make([]error, 0, len(d.Axioms))
 	for _, axiom := range slices.Sorted(maps.Keys(d.Axioms)) {
 		problems = append(problems, terms.adopt(axiom, d.Axioms[axiom]))
 	}
@@ -151,7 +151,7 @@ func (c *Charter) adoptTerms(axiom string, raw []byte) (*bool, error) {
 
 func identities(entries []string) ([]artifact.Identity, error) {
 	ids := make([]artifact.Identity, 0, len(entries))
-	var problems []error
+	problems := make([]error, 0, len(entries))
 	for _, entry := range entries {
 		id, err := identityOf(entry)
 		ids = append(ids, id)

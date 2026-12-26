@@ -97,7 +97,7 @@ func localPackageName(imp *ast.ImportSpec) string {
 }
 
 func extractTypes(fset *token.FileSet, path string, gen *ast.GenDecl) artifact.Types {
-	var specs artifact.Types
+	specs := make(artifact.Types, 0, len(gen.Specs))
 	for _, spec := range gen.Specs {
 		specs = append(specs, extractType(fset, path, spec.(*ast.TypeSpec)))
 	}
@@ -132,7 +132,7 @@ func extractFields(fset *token.FileSet, path string, expr ast.Expr) artifact.Fie
 // fieldsDeclaredBy expands one struct field declaration (a, b T) into one FieldSpec per name.
 // An embedded field has no name of its own and is known by its type name.
 func fieldsDeclaredBy(fset *token.FileSet, path string, f *ast.Field) []artifact.FieldSpec {
-	typeName, isPrim, _ := classifyFieldType(f.Type)
+	typeName, isPrim := classifyFieldType(f.Type)
 	ref := referenceOf(f.Type)
 	spec := artifact.FieldSpec{
 		TypeName:     typeName,
@@ -198,19 +198,19 @@ func qualifiedReference(t *ast.SelectorExpr) artifact.Reference {
 	return artifact.Named(pkg.Name, t.Sel.Name)
 }
 
-func classifyFieldType(expr ast.Expr) (typeName string, isPrimitive bool, isCollection bool) {
+func classifyFieldType(expr ast.Expr) (typeName string, isPrimitive bool) {
 	switch t := expr.(type) {
 	case *ast.ArrayType:
-		return "slice/array", false, true
+		return "slice/array", false
 	case *ast.MapType:
-		return "map", false, true
+		return "map", false
 	case *ast.Ident:
-		return t.Name, isGoPrimitive(t.Name), false
+		return t.Name, isGoPrimitive(t.Name)
 	case *ast.StarExpr:
-		inner, _, _ := classifyFieldType(t.X)
-		return "*" + inner, false, false
+		inner, _ := classifyFieldType(t.X)
+		return "*" + inner, false
 	default:
-		return "complex", false, false
+		return "complex", false
 	}
 }
 

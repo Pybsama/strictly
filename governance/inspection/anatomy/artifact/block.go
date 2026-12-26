@@ -3,6 +3,7 @@ package artifact
 // BlockKind classifica a natureza de um bloco de controle de fluxo.
 type BlockKind string
 
+// Naturezas de bloco de controle reconhecidas em qualquer linguagem.
 const (
 	BlockIf     BlockKind = "IF"
 	BlockLoop   BlockKind = "LOOP"

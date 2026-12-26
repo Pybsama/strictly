@@ -1,3 +1,4 @@
+// Package trust julga o axioma demeter/train-wreck: um comportamento não fala com estranhos.
 package trust
 
 import (
@@ -6,6 +7,7 @@ import (
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
+// Axiom identifica o axioma julgado por este pacote.
 const Axiom = "demeter/train-wreck"
 
 // Boundary é o Aggregate Root que governa até onde um objeto pode navegar em colaboradores.

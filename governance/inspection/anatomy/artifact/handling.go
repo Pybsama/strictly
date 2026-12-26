@@ -9,6 +9,7 @@ import (
 // HandlingKind classifica o que um Behavior faz com uma coleção.
 type HandlingKind string
 
+// O que um Behavior pode fazer com uma coleção: alterá-la, percorrê-la ou derivar um valor dela.
 const (
 	HandlingMutation    HandlingKind = "MUTATION"
 	HandlingIteration   HandlingKind = "ITERATION"

@@ -51,12 +51,14 @@ func (f frame) clone() frame {
 // A name declared in an inner scope shadows the outer one only until that scope closes.
 type scopes []frame
 
-func (s *scopes) open() {
-	*s = append(*s, frame{})
+// opened returns the stack with a new innermost scope.
+func (s scopes) opened() scopes {
+	return append(s, frame{})
 }
 
-func (s *scopes) close() {
-	*s = (*s)[:len(*s)-1]
+// closed returns the stack without its innermost scope.
+func (s scopes) closed() scopes {
+	return s[:len(s)-1]
 }
 
 // frameOf finds the innermost scope that declares a name.
@@ -200,13 +202,13 @@ func (w *witness) enter(node ast.Node) {
 	opened := opensScope(node)
 	w.walked.push(opened)
 	if opened {
-		w.known.open()
+		w.known = w.known.opened()
 	}
 }
 
 func (w *witness) leave() {
 	if w.walked.pop() {
-		w.known.close()
+		w.known = w.known.closed()
 	}
 }
 

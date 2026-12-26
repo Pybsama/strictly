@@ -1,3 +1,5 @@
+// Package artifact é o modelo de inspeção: a forma normalizada de um arquivo de código,
+// livre da sintaxe da sua linguagem, que os axiomas julgam.
 package artifact
 
 import (
@@ -5,6 +7,7 @@ import (
 	"slices"
 )
 
+// FieldSpec descreve um campo declarado em um tipo.
 type FieldSpec struct {
 	Name         string
 	TypeName     string
@@ -141,6 +144,7 @@ func (a *Artifact) FieldsOwnedBy(typeName string) map[string]bool {
 	return owner.FieldNames()
 }
 
+// FluentMethods devolve um índice rápido dos métodos de Fluent Interface declarados no Artifact.
 func (a *Artifact) FluentMethods() map[string]bool {
 	return a.Behaviors.FluentMethods()
 }

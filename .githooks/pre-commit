@@ -1,0 +1,30 @@
+#!/bin/sh
+#
+# pre-commit: refuses a commit while the code does not pass the lint gate or Strictly's own audit.
+#
+#   make lint      golangci-lint (see .golangci.yml) and the formatting check
+#   make dogfood   builds Strictly and audits its own code; it must print APPROVED
+#
+# Both look at the working tree, not at the index: a file that is fixed but not staged passes
+# here and is still wrong in the commit.
+#
+# Enable it once per clone:
+#
+#   make install-githooks
+#
+# In an emergency, skip it with:
+#
+#   git commit --no-verify
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+if ! make lint; then
+	echo "pre-commit: 'make lint' failed; fix the findings above (or, in an emergency, git commit --no-verify)" >&2
+	exit 1
+fi
+
+if ! make dogfood; then
+	echo "pre-commit: 'make dogfood' failed; fix the violations above (or, in an emergency, git commit --no-verify)" >&2
+	exit 1
+fi

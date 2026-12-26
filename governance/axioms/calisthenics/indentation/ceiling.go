@@ -1,5 +1,6 @@
 package indentation
 
+// Axiom identifica o axioma julgado por este pacote.
 const Axiom = "calisthenics/one-level-indentation"
 
 // Ceiling governa a profundidade máxima de blocos de controle dentro de um Behavior.
@@ -15,6 +16,7 @@ func Enforce(maxDepth int) Ceiling {
 	return Ceiling{maxDepth: maxDepth}
 }
 
+// ExceededBy informa se a profundidade passa do teto.
 func (c Ceiling) ExceededBy(depth int) bool {
 	return depth > c.maxDepth
 }

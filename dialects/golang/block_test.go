@@ -11,7 +11,7 @@ import (
 
 // shapeOf renders a block tree as "KIND(children)", with the else branch after a slash.
 func shapeOf(blocks []artifact.Block) string {
-	var rendered []string
+	rendered := make([]string, 0, len(blocks))
 	for _, block := range blocks {
 		rendered = append(rendered, shapeOfBlock(block))
 	}
@@ -106,8 +106,9 @@ func chainsOf(t *testing.T, body string) []string {
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
-	var rendered []string
-	for _, chain := range findBehavior(t, art, "F").Chains {
+	chains := findBehavior(t, art, "F").Chains
+	rendered := make([]string, 0, len(chains))
+	for _, chain := range chains {
 		rendered = append(rendered, fmt.Sprintf("%s.%s", chain.Initiator, strings.Join(chain.Steps, ".")))
 	}
 	return rendered

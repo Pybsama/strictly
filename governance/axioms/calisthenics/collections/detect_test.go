@@ -278,7 +278,7 @@ func assertBreaches(t *testing.T, got []collections.Breach, want []string) {
 }
 
 func guidances(breaches []collections.Breach) []string {
-	var out []string
+	out := make([]string, 0, len(breaches))
 	for _, b := range breaches {
 		out = append(out, b.Guidance())
 	}

@@ -1,0 +1,192 @@
+# The lint gate of Strictly, enforced with `make lint`.
+#
+# These rules are a gate, not advice: no line of code opts out of them. A linter is never
+# disabled by a `//nolint` comment, and `make lint` fails when it finds one. A linter that is
+# wrong for the code base as a whole is adjusted here, with the reason next to the setting.
+#
+# The design of the code is judged by Strictly itself (`make dogfood`). What runs here is what
+# Strictly does not measure: complexity, correctness, idiom, documentation and the dependency
+# rules between packages.
+version: "2"
+
+run:
+  # Test files are linted like the rest; the exemptions they get are listed one by one
+  # under linters.exclusions.
+  tests: true
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck and unused.
+  default: standard
+  enable:
+    # --- Complexity budget ---
+    - gocyclo  # Cyclomatic complexity (McCabe): independent paths through a function
+    - gocognit # Cognitive complexity: how hard the control flow is to follow, nesting included
+    - nestif   # `if` statements nested too deep; reads better as early returns
+
+    # --- Architecture ---
+    - depguard # Keeps the dependency direction between packages (see settings below)
+
+    # --- Correctness ---
+    - errorlint    # Errors compared and wrapped in a way that survives wrapping (errors.Is, %w)
+    - nilerr       # Returning nil after finding a non-nil error
+    - nilnesserr   # Returning an error known to be nil after finding a non-nil one
+    - nilnil       # `return nil, nil`: the caller cannot tell absence from success
+    - errchkjson   # Types encoding/json cannot encode, and unchecked encoding errors
+    - exhaustive   # A switch over an enum that leaves a member out
+    - reassign     # A package-level variable of another package being reassigned
+    - gocheckcompilerdirectives # A misspelt //go: directive, which the compiler ignores
+    - bidichk      # Invisible bidirectional Unicode characters that hide what code does
+    - recvcheck    # One kind of receiver per type, pointer or value
+    - wastedassign # Assignments whose value is never read
+    - unparam      # Parameters and results that are never used
+    - predeclared  # Names that shadow a predeclared identifier (len, new, max)
+
+    # --- Idiom and simplification ---
+    - revive        # The golint successor: naming, comments on exported names, package comments
+    - gocritic      # Bug-prone and unidiomatic constructs
+    - modernize     # Constructs the current Go version makes simpler
+    - unconvert     # Conversions that convert nothing
+    - copyloopvar   # Loop variable copies made obsolete by Go 1.22
+    - intrange      # Counted loops that can range over an integer
+    - perfsprint    # fmt.Sprintf where a cheaper call does the same
+    - prealloc      # A slice grown in a loop whose final length was known beforehand
+    - usestdlibvars # Literals the standard library already names
+    - nakedret      # Naked returns in functions long enough to hide what is returned
+    - errname       # Err prefix for sentinel errors, Error suffix for error types
+
+    # --- Documentation and text ---
+    - godoclint  # Doc comments in the form godoc expects
+    - misspell   # Common English misspellings
+    - dupword    # A word written twice in a row
+    - whitespace # Blank lines at the start or end of a block
+
+    # --- Tests ---
+    - thelper    # Test helpers call t.Helper
+    - tparallel  # t.Parallel used in a subtest but not in its parent, or the reverse
+    - testableexamples # An example without an "Output:" comment compiles but never runs
+    - usetesting # testing's own helpers instead of os equivalents (t.TempDir, t.Setenv)
+
+    # --- The linter itself ---
+    - nolintlint # Malformed nolint directives; `make lint` rejects every nolint comment anyway
+
+  settings:
+    gocyclo:
+      # A function is reported above this value. 10 is McCabe's original limit; the only
+      # functions that come close are flat type switches over AST nodes.
+      min-complexity: 10
+    gocognit:
+      # A function is reported above this value. One level of indentation and no else keep
+      # production code at 7 or less; 10 leaves room without allowing nested logic.
+      min-complexity: 10
+    nestif:
+      # The default is 5; 4 flags an `if` holding two more levels of `if`.
+      min-complexity: 4
+    govet:
+      # Every analyzer of `go vet` and the optional ones, except fieldalignment: it asks to
+      # reorder struct fields to save bytes, which costs readability and gains nothing here.
+      enable-all: true
+      disable:
+        - fieldalignment
+    errorlint:
+      errorf: true
+      errorf-multi: true
+      asserts: true
+      comparison: true
+    godoclint:
+      # The rules are named one by one, so that an upgrade of golangci-lint does not turn on
+      # a rule nobody chose.
+      default: none
+      enable:
+        - single-pkg-doc  # A package has its doc comment in one file only
+        - require-pkg-doc # Every package has a doc comment
+        - start-with-name # A doc comment starts with the name of what it documents
+        - require-doc     # Every exported symbol has a doc comment
+        - deprecated      # A deprecation notice is written "Deprecated: " as the tools expect
+        - no-unused-link  # A link definition in a doc comment is referenced by the text
+    exhaustive:
+      # A `default:` case counts as handling the members left out.
+      default-signifies-exhaustive: true
+    depguard:
+      # The dependency direction of the architecture. Tests are bound by the same rules.
+      rules:
+        inspection:
+          # The inspection model knows no language and no axiom.
+          files:
+            - "**/governance/inspection/**"
+          allow:
+            - $gostd
+            - github.com/djurnel/strictly/governance/inspection
+        axioms:
+          # An axiom judges the inspection model and nothing else.
+          files:
+            - "**/governance/axioms/**"
+          allow:
+            - $gostd
+            - github.com/djurnel/strictly/governance/inspection
+            - github.com/djurnel/strictly/governance/axioms
+        dialects:
+          # A dialect translates source into the inspection model; it never sees an axiom.
+          files:
+            - "**/dialects/**"
+          allow:
+            - $gostd
+            - github.com/djurnel/strictly/governance/inspection
+            - github.com/djurnel/strictly/dialects
+    errcheck:
+      # Writing the report to the terminal: there is nowhere to report a failed write.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    misspell:
+      # Comments under governance/ are written in Portuguese; these are words of that language
+      # that the English dictionary takes for typos.
+      ignore-rules:
+        - convers
+        - eles
+    nolintlint:
+      # `//nolint:name // reason`, never a bare //nolint.
+      require-specific: true
+      require-explanation: true
+      allow-unused: false
+
+  exclusions:
+    # Generated files are recognised by the standard "Code generated ... DO NOT EDIT." header only.
+    generated: strict
+    paths:
+      # Fixtures, which may be meant not to compile. The audit leaves them out too.
+      - testdata
+    rules:
+      # A test function holds its subtests, so its complexity grows with the number of cases
+      # it covers, not with how hard each one is to read; and its functions are named after
+      # what they verify instead of being documented.
+      - path: _test\.go$
+        linters:
+          - gocyclo
+          - gocognit
+          - nestif
+          - godoclint
+
+formatters:
+  enable:
+    - gofmt     # The canonical Go format
+    - gofumpt   # A stricter gofmt
+    - goimports # Imports grouped and sorted, unused ones removed
+  settings:
+    gofmt:
+      simplify: true
+    gofumpt:
+      module-path: github.com/djurnel/strictly
+    goimports:
+      local-prefixes:
+        - github.com/djurnel/strictly
+  exclusions:
+    generated: strict
+    paths:
+      - testdata
+
+issues:
+  # Report every finding, and every linter that reports the same line.
+  uniq-by-line: false
+  max-issues-per-linter: 0
+  max-same-issues: 0

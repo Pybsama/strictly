@@ -1,3 +1,4 @@
+// Package branching julga o axioma calisthenics/no-else: nenhum ramo else.
 package branching
 
 import (
@@ -13,6 +14,7 @@ type Breach struct {
 	At       artifact.Location
 }
 
+// Guidance retorna a orientação concisa de correção.
 func (b Breach) Guidance() string {
 	return fmt.Sprintf(
 		"avoid 'else' in '%s': handle edge cases upfront with an early return (guard clause)",

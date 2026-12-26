@@ -6,8 +6,11 @@ import (
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
+// Axiom identifica o axioma julgado por este pacote.
 const Axiom = "calisthenics/first-class-collections"
 
+// Níveis de rigor do axioma: o padrão julga quem manipula a coleção;
+// o restritivo também exige que a coleção direta esteja sozinha na sua estrutura.
 const (
 	LevelDefault     = "default"
 	LevelRestrictive = "restrictive"

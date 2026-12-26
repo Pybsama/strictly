@@ -1,3 +1,5 @@
+// Package catalog lists the available axioms and serves their specifications,
+// read from the embedded knowledge base.
 package catalog
 
 import (

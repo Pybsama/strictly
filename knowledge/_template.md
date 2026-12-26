@@ -3,7 +3,7 @@ id: <category>/<rule-name>
 category: <category>
 default_severity: warning # error | warning | info
 ir_requirements:
-  - <Required IR struct/field, e.g., CallChain, Block, TypeDecl>
+  - <Required artifact struct/field, e.g., Chain, Block, TypeSpec>
 references:
   - "<Author(s) (Year). Title. Publication/Publisher.>"
 ---
@@ -15,8 +15,8 @@ references:
 - **Why it matters (especially for AI-generated code):** Explain the structural failure mode this prevents (e.g., tight coupling, high cognitive load, hidden dependencies).
 
 ## 2. Deterministic Heuristic (Algorithm)
-Step-by-step specification of how the rule evaluates the language-agnostic `pkg/ir` nodes.
-1. Target IR nodes inspected (e.g., `ir.FuncDecl` -> `ir.Block` -> `ir.CallChain`).
+Step-by-step specification of how the rule evaluates the language-agnostic `artifact` model. State where the rule looks, so that nothing is silently left out.
+1. Target nodes inspected (e.g., `artifact.Behavior` -> `artifact.Block` -> `artifact.Chain`).
 2. Exact mathematical or structural condition that triggers a violation.
 3. Complexity target (must be $O(N)$ relative to AST/IR nodes).
 
@@ -25,8 +25,10 @@ Explicitly list patterns that look similar syntactically but **MUST NOT** trigge
 - **Exception 1:** Description and rationale.
 - **Exception 2:** Description and rationale.
 
+Also list the known blind spots: code the rule cannot judge because of how it analyses the source.
+
 ## 4. Configuration Parameters
-List configurable thresholds exposed in `strictly.yaml`:
+List configurable thresholds exposed in `.strictly.yaml`, under `axioms.<id>`. List only parameters the audit actually reads:
 - `enabled` (bool, default: `true`)
 - `<param_name>` (<type>, default: `<value>`): Description.
 

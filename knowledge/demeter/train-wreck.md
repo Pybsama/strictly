@@ -49,17 +49,25 @@ To keep analysis deterministic and free of brittle naming heuristics across lang
 - **Fluent Interfaces & Builders (Structural Self-Return):** When each chained method returns the receiver's own type (`ReceiverType == ReturnType`, e.g., `func (b *QueryBuilder) Where(...) *QueryBuilder`), the caller never traverses to a stranger—every call interacts with the exact same instance (`IsFluentPipeline == true`). Controlled via `allow_fluent: true`.
 - **Direct Field Delegation on `this`/`self`:** Calling `c.wallet.Deduct(10)` inside a `Customer` method accesses a direct possession of the current object (`wallet`), which is permitted by Law of Demeter Rule #4 (`StrangerDepth == 1`). Reaching deeper (`c.wallet.GetPocket().Deduct(10)`) yields `StrangerDepth == 2` and triggers a violation.
 - **Package / Namespace Qualifiers:** In languages like Go (`http.DefaultClient.Do(req)`) or Python (`os.path.join()`), the package name is a namespace rather than an object instance. The dialect inspector marks package roots (`IsPackageCall = true`) before evaluating depth.
-- **Pure Data Structures (DTOs):** Accessing nested fields on passive data structures without behavior (e.g., deserialized JSON config structs) is permitted under Clean Code's distinction between *Objects* (hide data, expose behavior) and *Data Structures* (expose data, no behavior).
+- **Pure Data Structures (DTOs):** Accessing nested fields on passive data structures without behavior (e.g., deserialized JSON config structs) is permitted under Clean Code's distinction between *Objects* (hide data, expose behavior) and *Data Structures* (expose data, no behavior). The axiom only inspects chains that contain a call, so plain field access (`config.Server.Port`) is never reported.
+
+Known blind spots:
+- A chain of field accesses without a call (`order.customer.wallet.balance`) is not reported, whether or not the structures involved have behavior.
+- The fluent methods of an external library are not known, so its builders are reported as train wrecks.
+- A chain that starts at a called function literal is not reported.
 
 ## 4. Configuration Parameters
+Configured in `.strictly.yaml` under `axioms`:
+
 ```yaml
 axioms:
   demeter/train-wreck:
     enabled: true
-    severity: warning
-    max_depth: 1
-    allow_fluent: true
 ```
+
+- `enabled` (bool, default: `true`)
+
+`max_depth` is fixed at `1` and `allow_fluent` at `true`. They are not read from the configuration yet, and a key the audit does not know is rejected.
 
 ## 5. Language-Agnostic Fixtures & Refactoring Guide
 Apply **"Tell, Don't Ask"** or **"Hide Delegate"**: never ask a collaborator for its internal possessions; tell the collaborator what outcome you need.

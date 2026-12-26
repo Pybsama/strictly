@@ -2,6 +2,7 @@ package audit_test
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,9 +113,7 @@ func TestConduct_FirstClassCollections(t *testing.T) {
 	}
 	with := func(config string) map[string]string {
 		files := map[string]string{".strictly.yaml": config}
-		for name, content := range shop {
-			files[name] = content
-		}
+		maps.Copy(files, shop)
 		return files
 	}
 
@@ -257,7 +256,7 @@ func (l *Ledger) Deep(line string) bool {
 		if err != nil {
 			t.Fatalf("unexpected audit error: %v", err)
 		}
-		var rendered []string
+		rendered := make([]string, 0, len(judgment.Violations()))
 		for _, v := range judgment.Violations() {
 			rendered = append(rendered, fmt.Sprintf("%s:%d %s", filepath.Base(v.At.Path), v.At.Line, v.Guidance))
 		}

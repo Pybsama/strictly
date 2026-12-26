@@ -1,3 +1,4 @@
+// Command strictly judges source code against design axioms and exits with the verdict.
 package main
 
 import (
