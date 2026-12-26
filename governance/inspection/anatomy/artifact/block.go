@@ -7,6 +7,7 @@ const (
 	BlockIf     BlockKind = "IF"
 	BlockLoop   BlockKind = "LOOP"
 	BlockSwitch BlockKind = "SWITCH"
+	BlockSelect BlockKind = "SELECT"
 )
 
 // Block representa uma estrutura de controle de fluxo aninhada dentro de um Behavior.

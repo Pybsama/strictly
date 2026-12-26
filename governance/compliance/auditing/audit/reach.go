@@ -8,6 +8,7 @@ import (
 
 	"github.com/djurnel/strictly/dialects/golang"
 	"github.com/djurnel/strictly/governance/compliance/auditing/charter"
+	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
 	"github.com/djurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
@@ -15,7 +16,13 @@ import (
 // so that types declared outside the files being judged can be resolved:
 // the rest of each target package and, transitively, every imported package of the same module.
 // External libraries are never read.
-func assembleProject(inspected []*artifact.Artifact, dedicated []artifact.Identity) (*artifact.Project, error) {
+//
+// A file of the Project that cannot be read or parsed is returned as an Omission: the types it
+// declares stay unresolved, so what depends on them was not fully judged.
+func assembleProject(
+	inspected []*artifact.Artifact,
+	dedicated []artifact.Identity,
+) (*artifact.Project, []verdict.Omission, error) {
 	extent := &reach{modules: modules{}, visited: ledger{}, held: ledger{}}
 	for _, source := range inspected {
 		extent.hold(source)
@@ -28,9 +35,9 @@ func assembleProject(inspected []*artifact.Artifact, dedicated []artifact.Identi
 	project := artifact.Assemble(extent.sources)
 	missing := slices.IndexFunc(dedicated, func(id artifact.Identity) bool { return !project.Declares(id) })
 	if missing >= 0 {
-		return nil, fmt.Errorf("dedicated type %q in %s does not exist in the project", dedicated[missing], charter.FileName)
+		return nil, nil, fmt.Errorf("dedicated type %q in %s does not exist in the project", dedicated[missing], charter.FileName)
 	}
-	return project, nil
+	return project, extent.unread, nil
 }
 
 // modules remembers the Go module of each directory seen.
@@ -95,6 +102,13 @@ func (g *gathered) add(source *artifact.Artifact) {
 	*g = append(*g, source)
 }
 
+// unread holds what the Project needed and could not be read.
+type unread []verdict.Omission
+
+func (u *unread) note(path string, cause error) {
+	*u = append(*u, verdict.Omission{Path: path, Reason: cause.Error()})
+}
+
 // reach tracks how far into the Project an audit has read.
 type reach struct {
 	modules modules
@@ -102,6 +116,7 @@ type reach struct {
 	held    ledger // Files already inspected
 	pending worklist
 	sources gathered
+	unread  unread
 }
 
 // hold takes an Artifact inspected as part of the audit target into the Project.
@@ -143,6 +158,7 @@ func (r *reach) read(dir string) {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		r.unread.note(dir, err)
 		return
 	}
 	for _, entry := range entries {
@@ -157,10 +173,12 @@ func (r *reach) inspect(dir string, entry os.DirEntry) {
 	}
 	src, err := os.ReadFile(file)
 	if err != nil {
+		r.unread.note(file, err)
 		return
 	}
 	source, err := golang.Inspect(file, src)
 	if err != nil {
+		r.unread.note(file, err)
 		return
 	}
 	r.settle(source, dir)

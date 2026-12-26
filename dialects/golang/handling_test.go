@@ -40,9 +40,17 @@ func handlingsOf(t *testing.T, behavior, body string) []string {
 	}
 	var rendered []string
 	for _, h := range findBehavior(t, art, behavior).Handlings {
-		rendered = append(rendered, fmt.Sprintf("%s %s.%s", h.Kind, h.Subject.Root.Name, strings.Join(h.Subject.Path, ".")))
+		rendered = append(rendered, fmt.Sprintf("%s %s.%s", h.Kind, rootOf(h.Subject), strings.Join(h.Subject.Path, ".")))
 	}
 	return rendered
+}
+
+// rootOf renders where an Access starts: a type, or the function whose result it is.
+func rootOf(access artifact.Access) string {
+	if access.Root.Shape == artifact.ShapeResult {
+		return access.Root.Name + "()"
+	}
+	return access.Root.Name
 }
 
 func TestInspect_RecordsHandlingsOfFields(t *testing.T) {
@@ -115,9 +123,82 @@ func TestInspect_RecordsHandlingsOfFields(t *testing.T) {
 		},
 		{
 			name: "a variable of unknown type is not resolved",
-			body: `func load() *Cart { return nil }
-			func F() { c := load(); c.items = append(c.items, Item{}) }`,
+			body: `func F(v any) { c := v.(interface{ get() *Cart }); d := <-make(chan *Cart); d.items = nil; _ = c }`,
 			want: nil,
+		},
+		{
+			name: "the result of a function or of a method is followed",
+			body: `func load() *Cart { return nil }
+			func (o *Order) F(r Repo) {
+				c := load()
+				c.items = append(c.items, Item{})
+				clear(r.Cart().items)
+				clear(shop.Load().items)
+			}`,
+			want: []string{"MUTATION load().items", "MUTATION Repo.Cart().items", "MUTATION Load().items"},
+		},
+		{
+			name: "the first of several results is followed",
+			body: `func F(r Repo) { c, err := r.Find(); _ = err; clear(c.items); clear(err.items) }`,
+			want: []string{"MUTATION Repo.Find().items"},
+		},
+		{
+			name: "builtins and calls through variables are not results",
+			body: `func F(load func() *Cart) { a := load(); clear(a.items); b := new(Cart); clear(b.items); c := min(1, 2); _ = c }`,
+			want: []string{"MUTATION Cart.items"},
+		},
+		{
+			name: "a range variable is an element of the collection",
+			body: `type Shop struct{ carts []Cart }
+			func (s *Shop) F(orders []Order, byName map[string]*Cart) {
+				for _, o := range orders { clear(o.cart.items) }
+				for _, c := range byName { clear(c.items) }
+				for _, c := range s.carts { clear(c.items) }
+				for i := range s.carts { clear(s.carts[i].items) }
+			}`,
+			want: []string{
+				"MUTATION Order.cart.items",
+				"MUTATION Cart.items",
+				"ITERATION Shop.carts", "MUTATION Shop.carts.[].items",
+				"ITERATION Shop.carts", "MUTATION Shop.carts.[].items",
+			},
+		},
+		{
+			name: "elements of local collections have known types",
+			body: `func F() {
+				made := make([]Cart, 1)
+				for _, c := range made { clear(c.items) }
+				literal := []*Cart{{}}
+				clear(literal[0].items)
+				var declared map[string]Cart
+				v, ok := declared["a"]
+				_ = ok
+				clear(v.items)
+			}`,
+			want: []string{"MUTATION Cart.items", "MUTATION Cart.items", "MUTATION Cart.items"},
+		},
+		{
+			name: "a name declared in an inner scope shadows only until the scope ends",
+			body: `func (c *Cart) F() {
+				apply(func(c int) { _ = c })
+				if c := 1; c > 0 { _ = c }
+				{ c := Order{}; clear(c.cart.items) }
+				for _, c := range []int{1} { _ = c }
+				clear(c.items)
+			}`,
+			want: []string{"MUTATION Order.cart.items", "MUTATION Cart.items"},
+		},
+		{
+			name: "an assignment inside a closure or a block changes the outer variable",
+			body: `func (c *Cart) F(o *Order) {
+				alias := c
+				func() { alias = nil }()
+				clear(alias.items)
+				other := c
+				if true { other = &o.cart }
+				clear(other.items)
+			}`,
+			want: []string{"MUTATION Order.cart.items"},
 		},
 		{
 			name: "parameters, constructed values and package variables have known types",
@@ -245,6 +326,7 @@ type Cart struct {
 	}
 
 	collection := artifact.Reference{Shape: artifact.ShapeCollection}
+	ofItems := artifact.CollectionOf(artifact.Named("", "Item"))
 	opaque := artifact.Reference{Shape: artifact.ShapeOpaque}
 	want := []struct {
 		name     string
@@ -254,8 +336,8 @@ type Cart struct {
 		{"Mutex", artifact.Named("sync", "Mutex"), true},
 		{"Item", artifact.Named("", "Item"), true},
 		{"items", artifact.Named("", "Items"), false},
-		{"direct", collection, false},
-		{"pointer", collection, false},
+		{"direct", ofItems, false},
+		{"pointer", ofItems, false},
 		{"grid", collection, false},
 		{"lookup", artifact.Named("", "Lookup"), false},
 		{"raw", opaque, false},

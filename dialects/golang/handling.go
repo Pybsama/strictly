@@ -21,22 +21,101 @@ var mutatingTools = map[string]bool{
 // mutatingBuiltins are the builtins that change the collection given as their first argument.
 var mutatingBuiltins = map[string]bool{"append": true, "delete": true, "clear": true, "copy": true}
 
-// bindings remembers which variables stand for a value of known type, or for a field reached from one.
-type bindings map[string]artifact.Access
+// builtins are the predeclared functions of Go. A call to one of them is never a call to a
+// function of the Project, so its result is never traced.
+var builtins = map[string]bool{
+	"append": true, "cap": true, "clear": true, "close": true, "complex": true, "copy": true,
+	"delete": true, "imag": true, "len": true, "make": true, "max": true, "min": true, "new": true,
+	"panic": true, "print": true, "println": true, "real": true, "recover": true,
+}
 
-func (b bindings) bind(name string, access artifact.Access) {
+// binding is what a name stands for: a value of known type, a field reached from one,
+// or nothing that can be traced.
+type binding struct {
+	access artifact.Access
+	known  bool
+}
+
+func standingFor(access artifact.Access) binding {
+	return binding{access: access, known: true}
+}
+
+// frame holds the names declared in one lexical scope.
+type frame map[string]binding
+
+func (f frame) clone() frame {
+	return maps.Clone(f)
+}
+
+// scopes is the stack of lexical scopes open at a point of a function, innermost last.
+// A name declared in an inner scope shadows the outer one only until that scope closes.
+type scopes []frame
+
+func (s *scopes) open() {
+	*s = append(*s, frame{})
+}
+
+func (s *scopes) close() {
+	*s = (*s)[:len(*s)-1]
+}
+
+// frameOf finds the innermost scope that declares a name.
+func (s scopes) frameOf(name string) (frame, bool) {
+	if len(s) == 0 {
+		return nil, false
+	}
+	innermost := s[len(s)-1]
+	if _, declared := innermost[name]; declared {
+		return innermost, true
+	}
+	return s[:len(s)-1].frameOf(name)
+}
+
+func (s scopes) lookup(name string) (artifact.Access, bool) {
+	declaring, _ := s.frameOf(name)
+	held := declaring[name]
+	return held.access, held.known
+}
+
+// declare introduces a name in the innermost scope (parameters, var and :=).
+func (s scopes) declare(name string, held binding) {
 	if name == "" || name == "_" {
 		return
 	}
-	b[name] = access
+	s[len(s)-1][name] = held
 }
 
-func (b bindings) release(name string) {
-	delete(b, name)
+// assign changes what an existing name stands for, in the scope that declares it.
+func (s scopes) assign(name string, held binding) {
+	declaring, declared := s.frameOf(name)
+	if !declared {
+		s.declare(name, held)
+		return
+	}
+	declaring[name] = held
 }
 
-func (b bindings) clone() bindings {
-	return maps.Clone(b)
+// set declares or assigns, as the statement that gives the name its value does.
+func (s scopes) set(name string, held binding, declares bool) {
+	if declares {
+		s.declare(name, held)
+		return
+	}
+	s.assign(name, held)
+}
+
+// nesting remembers, for each node being walked, whether it opened a lexical scope.
+type nesting []bool
+
+func (n *nesting) push(opened bool) {
+	*n = append(*n, opened)
+}
+
+func (n *nesting) pop() bool {
+	last := len(*n) - 1
+	opened := (*n)[last]
+	*n = (*n)[:last]
+	return opened
 }
 
 // testimony collects the Handlings observed in one function.
@@ -62,7 +141,7 @@ func (t toolkits) admit(imported artifact.Import) {
 
 // scope is what every function of a file starts out knowing: package-level variables and toolkits.
 type scope struct {
-	globals  bindings
+	globals  frame
 	toolkits toolkits
 }
 
@@ -71,11 +150,11 @@ func surveyScope(file *ast.File) scope {
 	for _, imported := range extractImports(file) {
 		kits.admit(imported)
 	}
-	survey := &witness{known: bindings{}, toolkits: kits}
+	survey := &witness{known: scopes{frame{}}, toolkits: kits}
 	for _, decl := range file.Decls {
 		survey.admitDeclaration(decl)
 	}
-	return scope{globals: survey.known, toolkits: kits}
+	return scope{globals: survey.known[0], toolkits: kits}
 }
 
 // handlingsIn reports every collection-style operation a function applies to a field.
@@ -83,7 +162,7 @@ func (s scope) handlingsIn(fset *token.FileSet, path string, fn *ast.FuncDecl) a
 	if fn.Body == nil {
 		return nil
 	}
-	w := &witness{fset: fset, path: path, known: s.globals.clone(), toolkits: s.toolkits}
+	w := &witness{fset: fset, path: path, known: scopes{s.globals.clone(), frame{}}, toolkits: s.toolkits}
 	w.admitFields(fn.Recv)
 	w.admitFields(fn.Type.Params)
 	w.admitFields(fn.Type.Results)
@@ -96,12 +175,53 @@ func (s scope) handlingsIn(fset *token.FileSet, path string, fn *ast.FuncDecl) a
 type witness struct {
 	fset      *token.FileSet
 	path      string
-	known     bindings
+	known     scopes
+	walked    nesting
 	toolkits  toolkits
 	handlings testimony
 }
 
+// visit keeps the lexical scopes in step with the walk: ast.Inspect announces the end of a node
+// with nil, which is when the scope that node opened is closed.
 func (w *witness) visit(node ast.Node) bool {
+	if node == nil {
+		w.leave()
+		return false
+	}
+	w.enter(node)
+	if w.observe(node) {
+		return true
+	}
+	w.leave()
+	return false
+}
+
+func (w *witness) enter(node ast.Node) {
+	opened := opensScope(node)
+	w.walked.push(opened)
+	if opened {
+		w.known.open()
+	}
+}
+
+func (w *witness) leave() {
+	if w.walked.pop() {
+		w.known.close()
+	}
+}
+
+// opensScope reports whether names declared under a node stop existing when the node ends.
+func opensScope(node ast.Node) bool {
+	switch node.(type) {
+	case *ast.BlockStmt, *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt,
+		*ast.TypeSwitchStmt, *ast.SelectStmt, *ast.CaseClause, *ast.CommClause, *ast.FuncLit:
+		return true
+	}
+	return false
+}
+
+// observe records what a node does and reports whether its children are still to be walked.
+func (w *witness) observe(node ast.Node) bool {
 	switch n := node.(type) {
 	case *ast.AssignStmt:
 		w.assign(n)
@@ -146,16 +266,16 @@ func (w *witness) admitFields(list *ast.FieldList) {
 func (w *witness) admitField(field *ast.Field) {
 	ref := referenceOf(field.Type)
 	for _, name := range field.Names {
-		w.declare(name.Name, ref)
+		w.known.declare(name.Name, typed(ref))
 	}
 }
 
-func (w *witness) declare(name string, ref artifact.Reference) {
-	if !ref.IsNamed() {
-		w.known.release(name)
-		return
+// typed is what a variable of a declared type stands for: nothing, unless the type can be traced.
+func typed(ref artifact.Reference) binding {
+	if !ref.IsTraceable() {
+		return binding{}
 	}
-	w.known.bind(name, artifact.Access{Root: ref})
+	return standingFor(artifact.Access{Root: ref})
 }
 
 func (w *witness) admitDeclaration(decl ast.Decl) {
@@ -173,45 +293,44 @@ func (w *witness) admitVariables(spec *ast.ValueSpec) {
 		ast.Inspect(value, w.visit)
 	}
 	for i, name := range spec.Names {
-		w.admitVariable(spec, i, name.Name)
+		w.known.declare(name.Name, w.variable(spec, i))
 	}
 }
 
-func (w *witness) admitVariable(spec *ast.ValueSpec, index int, name string) {
+// variable is what the i-th name of a var declaration stands for.
+func (w *witness) variable(spec *ast.ValueSpec, index int) binding {
 	if spec.Type != nil {
-		w.declare(name, referenceOf(spec.Type))
-		return
+		return typed(referenceOf(spec.Type))
 	}
 	if len(spec.Values) != len(spec.Names) {
-		w.known.release(name)
-		return
+		return binding{}
 	}
-	w.rebind(name, spec.Values[index])
+	return w.valued(spec.Names[index].Name, spec.Values[index])
 }
 
-// rebind updates what a variable stands for after it receives a value.
-func (w *witness) rebind(name string, value ast.Expr) {
+// valued is what a name stands for after it receives a value.
+func (w *witness) valued(name string, value ast.Expr) binding {
 	if access, ok := w.access(value); ok {
-		w.known.bind(name, access)
-		return
+		return standingFor(access)
 	}
 	if ref, ok := constructedType(value); ok {
-		w.known.bind(name, artifact.Access{Root: ref})
-		return
+		return standingFor(artifact.Access{Root: ref})
 	}
 	if derivesFrom(name, value) {
-		return
+		access, known := w.known.lookup(name)
+		return binding{access: access, known: known}
 	}
-	w.known.release(name)
+	return binding{}
 }
 
-func (w *witness) releaseTarget(target ast.Expr) {
+// give records that a target receives a value; only plain variables are tracked.
+func (w *witness) give(target ast.Expr, held binding, declares bool) {
 	if ident, ok := target.(*ast.Ident); ok {
-		w.known.release(ident.Name)
+		w.known.set(ident.Name, held, declares)
 	}
 }
 
-// access resolves an expression to the variable or field it denotes, when that is known.
+// access resolves an expression to the variable, field, element or result it denotes, when known.
 func (w *witness) access(expr ast.Expr) (artifact.Access, bool) {
 	switch e := expr.(type) {
 	case *ast.ParenExpr:
@@ -221,10 +340,13 @@ func (w *witness) access(expr ast.Expr) (artifact.Access, bool) {
 	case *ast.UnaryExpr:
 		return w.addressed(e)
 	case *ast.Ident:
-		access, known := w.known[e.Name]
-		return access, known
+		return w.known.lookup(e.Name)
 	case *ast.SelectorExpr:
 		return w.selected(e)
+	case *ast.IndexExpr:
+		return w.indexed(e)
+	case *ast.CallExpr:
+		return w.returned(e)
 	}
 	return artifact.Access{}, false
 }
@@ -242,6 +364,48 @@ func (w *witness) selected(e *ast.SelectorExpr) (artifact.Access, bool) {
 		return artifact.Access{}, false
 	}
 	return base.Reaching(e.Sel.Name), true
+}
+
+// indexed resolves f[i] to an element of f.
+func (w *witness) indexed(e *ast.IndexExpr) (artifact.Access, bool) {
+	base, known := w.access(e.X)
+	if !known {
+		return artifact.Access{}, false
+	}
+	return base.Element(), true
+}
+
+// returned resolves a call to what it returns: the result of a method of a known value
+// (repo.Cart()), of a function of this package (load()) or of an imported one (shop.Load()).
+func (w *witness) returned(call *ast.CallExpr) (artifact.Access, bool) {
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		return w.returnedByFunction(fun)
+	case *ast.SelectorExpr:
+		return w.returnedByMember(fun)
+	}
+	return artifact.Access{}, false
+}
+
+func (w *witness) returnedByFunction(fun *ast.Ident) (artifact.Access, bool) {
+	if _, isVariable := w.known.frameOf(fun.Name); isVariable || builtins[fun.Name] {
+		return artifact.Access{}, false
+	}
+	return artifact.Access{Root: artifact.Result("", fun.Name)}, true
+}
+
+func (w *witness) returnedByMember(fun *ast.SelectorExpr) (artifact.Access, bool) {
+	if receiver, known := w.access(fun.X); known {
+		return receiver.Calling(fun.Sel.Name), true
+	}
+	pkg, isName := fun.X.(*ast.Ident)
+	if !isName {
+		return artifact.Access{}, false
+	}
+	if _, isVariable := w.known.frameOf(pkg.Name); isVariable {
+		return artifact.Access{}, false
+	}
+	return artifact.Access{Root: artifact.Result(pkg.Name, fun.Sel.Name)}, true
 }
 
 // subject resolves an expression to a field, looking through slicing (f[a:b]).
@@ -269,28 +433,35 @@ func (w *witness) assign(stmt *ast.AssignStmt) {
 		ast.Inspect(target, w.visit)
 		w.noteElementWrite(target)
 	}
+	if stmt.Tok != token.ASSIGN && stmt.Tok != token.DEFINE {
+		return
+	}
+	declares := stmt.Tok == token.DEFINE
 	if len(stmt.Lhs) != len(stmt.Rhs) {
-		w.releaseTargets(stmt)
+		w.spread(stmt, declares)
 		return
 	}
 	for i, target := range stmt.Lhs {
-		w.settle(stmt.Tok, target, stmt.Rhs[i])
+		w.settle(target, stmt.Rhs[i], declares)
 	}
 }
 
-func (w *witness) releaseTargets(stmt *ast.AssignStmt) {
-	for _, target := range stmt.Lhs {
-		w.releaseTarget(target)
+// spread handles one value given to several targets (cart, err := repo.Cart(); v, ok := m[k]):
+// the first target stands for the value, the others for nothing that can be traced.
+func (w *witness) spread(stmt *ast.AssignStmt, declares bool) {
+	w.settle(stmt.Lhs[0], stmt.Rhs[0], declares)
+	for _, target := range stmt.Lhs[1:] {
+		w.give(target, binding{}, declares)
 	}
 }
 
-func (w *witness) settle(tok token.Token, target, value ast.Expr) {
+func (w *witness) settle(target, value ast.Expr, declares bool) {
 	w.noteTruncation(target, value)
 	ident, ok := target.(*ast.Ident)
-	if !ok || (tok != token.ASSIGN && tok != token.DEFINE) {
+	if !ok {
 		return
 	}
-	w.rebind(ident.Name, value)
+	w.known.set(ident.Name, w.valued(ident.Name, value), declares)
 }
 
 // noteElementWrite records f[k] = v, f[k] += v and f[k]++.
@@ -319,6 +490,8 @@ func (w *witness) noteTruncation(target, value ast.Expr) {
 	}
 }
 
+// rangeOver records the iteration of a field and learns what the loop variables stand for:
+// the value variable is an element of the collection being ranged over.
 func (w *witness) rangeOver(stmt *ast.RangeStmt) {
 	subject, found := w.subject(stmt.X)
 	if !found {
@@ -327,17 +500,27 @@ func (w *witness) rangeOver(stmt *ast.RangeStmt) {
 	if found {
 		w.note(artifact.HandlingIteration, subject, stmt.For)
 	}
-	if stmt.Tok != token.DEFINE {
+	if stmt.Tok != token.DEFINE && stmt.Tok != token.ASSIGN {
 		return
 	}
-	w.releaseLoopVariable(stmt.Key)
-	w.releaseLoopVariable(stmt.Value)
+	declares := stmt.Tok == token.DEFINE
+	w.giveLoopVariable(stmt.Key, binding{}, declares)
+	w.giveLoopVariable(stmt.Value, w.elementOf(stmt.X), declares)
 }
 
-func (w *witness) releaseLoopVariable(variable ast.Expr) {
+func (w *witness) giveLoopVariable(variable ast.Expr, held binding, declares bool) {
 	if variable != nil {
-		w.releaseTarget(variable)
+		w.give(variable, held, declares)
 	}
+}
+
+// elementOf is what an element of a ranged collection stands for.
+func (w *witness) elementOf(ranged ast.Expr) binding {
+	collection, known := w.access(unsliced(ranged))
+	if !known {
+		return binding{}
+	}
+	return standingFor(collection.Element())
 }
 
 // countedLoop records for i := 0; i < len(f); i++.
@@ -383,7 +566,7 @@ func (w *witness) toolkitCall(fun *ast.SelectorExpr, call *ast.CallExpr) {
 	if !ok || !w.toolkits[pkg.Name] {
 		return
 	}
-	if _, shadowed := w.known[pkg.Name]; shadowed {
+	if _, shadowed := w.known.frameOf(pkg.Name); shadowed {
 		return
 	}
 	kind := artifact.HandlingAggregation
@@ -432,7 +615,7 @@ func callsBuiltin(call *ast.CallExpr, name string) bool {
 	return ok && fun.Name == name
 }
 
-// constructedType recognizes T{...}, &T{...} and new(T).
+// constructedType recognizes T{...}, &T{...}, new(T) and make(T, ...).
 func constructedType(value ast.Expr) (artifact.Reference, bool) {
 	if unary, ok := value.(*ast.UnaryExpr); ok && unary.Op == token.AND {
 		value = unary.X
@@ -444,7 +627,7 @@ func constructedType(value ast.Expr) (artifact.Reference, bool) {
 	case *ast.CallExpr:
 		ref = allocatedType(v)
 	}
-	return ref, ref.IsNamed()
+	return ref, ref.IsTraceable()
 }
 
 func literalType(lit *ast.CompositeLit) artifact.Reference {
@@ -455,7 +638,7 @@ func literalType(lit *ast.CompositeLit) artifact.Reference {
 }
 
 func allocatedType(call *ast.CallExpr) artifact.Reference {
-	if len(call.Args) != 1 || !callsBuiltin(call, "new") {
+	if len(call.Args) == 0 || (!callsBuiltin(call, "new") && !callsBuiltin(call, "make")) {
 		return artifact.Reference{}
 	}
 	return referenceOf(call.Args[0])

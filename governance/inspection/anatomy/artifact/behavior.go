@@ -8,9 +8,10 @@ import (
 // Behavior representa um comportamento executável (método ou função).
 type Behavior struct {
 	Name       string
-	OwnerType  string // Vazio se for função isolada; nome da struct/classe se for método
-	OwnerAlias string // Alias do receiver (ex: "c", "this", "self")
-	ReturnType string // ex: "QueryBuilder" (normalizado sem ponteiro/referência)
+	OwnerType  string    // Vazio se for função isolada; nome da struct/classe se for método
+	OwnerAlias string    // Alias do receiver (ex: "c", "this", "self")
+	ReturnType string    // ex: "QueryBuilder" (normalizado sem ponteiro/referência)
+	Result     Reference // Forma do primeiro valor devolvido; zero quando não devolve nada
 	Chains     Chains
 	Blocks     []Block
 	Handlings  Handlings
@@ -26,6 +27,11 @@ func (b Behavior) EachChain(visit func(Chain)) {
 // AllHandlings percorre as manipulações de coleção feitas por este comportamento.
 func (b Behavior) AllHandlings() iter.Seq[Handling] {
 	return b.Handlings.All()
+}
+
+// ReturnsTraceable informa se o primeiro valor devolvido leva a algum tipo declarado.
+func (b Behavior) ReturnsTraceable() bool {
+	return b.Result.IsTraceable()
 }
 
 // IsFluentMethod retorna true quando o método devolve o próprio tipo do seu dono (Fluent Interface).

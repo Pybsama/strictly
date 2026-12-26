@@ -93,3 +93,112 @@ func TestAccess_ReachingDoesNotShareStorage(t *testing.T) {
 		t.Error("only an access with a path reaches a field")
 	}
 }
+
+func TestProject_LocateThroughElementsAndResults(t *testing.T) {
+	lines := artifact.CollectionOf(artifact.Named("", "Line"))
+	orders := artifact.CollectionOf(artifact.Named("", "Order"))
+	sales := &artifact.Artifact{
+		Package: "example.com/shop/sales", PackageName: "sales",
+		Types: []artifact.TypeSpec{
+			{Name: "Line", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "tags", Type: collection}}},
+			{Name: "Order", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "lines", Type: lines}}},
+			{Name: "Orders", Underlying: orders},
+			{Name: "Book", Underlying: structured, Fields: []artifact.FieldSpec{
+				{Name: "orders", Type: artifact.Named("", "Orders")},
+				{Name: "recent", Type: orders},
+			}},
+			{Name: "Clock", Underlying: artifact.Named("", "int")},
+		},
+		Behaviors: []artifact.Behavior{
+			{Name: "Latest", OwnerType: "Book", Result: artifact.Named("", "Order")},
+			{Name: "All", OwnerType: "Book", Result: artifact.Named("", "Orders")},
+			{Name: "First", OwnerType: "Orders", Result: artifact.Named("", "Order")},
+			{Name: "Today", OwnerType: "Clock", Result: artifact.Named("", "Order")},
+			{Name: "Open", Result: artifact.Named("", "Book")},
+			{Name: "Recent", Result: orders},
+			{Name: "Count", OwnerType: "Book"},
+		},
+	}
+	app := &artifact.Artifact{
+		Package: "example.com/shop/app", PackageName: "app",
+		Imports: []artifact.Import{{Path: "example.com/shop/sales"}},
+	}
+	project := artifact.Assemble([]*artifact.Artifact{sales, app})
+	book := artifact.Access{Root: artifact.Named("", "Book")}
+
+	tests := []struct {
+		name   string
+		within *artifact.Artifact
+		access artifact.Access
+		want   string // label of the located possession; empty when it must not be found
+	}{
+		{"element of a defined collection field", sales, book.Reaching("orders").Element().Reaching("lines"), "Order.lines"},
+		{"element of a direct collection field", sales, book.Reaching("recent").Element().Reaching("lines"), "Order.lines"},
+		{"element of an element", sales, book.Reaching("recent").Element().Reaching("lines").Element().Reaching("tags"), "Line.tags"},
+		{"element of a collection variable", sales, artifact.Access{Root: orders}.Element().Reaching("lines"), "Order.lines"},
+		{"result of a method", sales, book.Calling("Latest").Reaching("lines"), "Order.lines"},
+		{"result of a method of a defined collection", sales, book.Calling("All").Calling("First").Reaching("lines"), "Order.lines"},
+		{"result of a method of an opaque defined type", sales, artifact.Access{Root: artifact.Named("", "Clock")}.Calling("Today").Reaching("lines"), "Order.lines"},
+		{"result of a function of the package", sales, artifact.Access{Root: artifact.Result("", "Open")}.Reaching("orders"), "Book.orders"},
+		{"result of a function of an imported package", app, artifact.Access{Root: artifact.Result("sales", "Open")}.Reaching("orders"), "Book.orders"},
+		{"element of the result of a function", sales, artifact.Access{Root: artifact.Result("", "Recent")}.Element().Reaching("lines"), "Order.lines"},
+		{"a conversion reads as the type it converts to", sales, artifact.Access{Root: artifact.Result("", "Book")}.Reaching("orders"), "Book.orders"},
+		{"a method that returns nothing leads nowhere", sales, book.Calling("Count").Reaching("lines"), ""},
+		{"an unknown method leads nowhere", sales, book.Calling("Missing").Reaching("lines"), ""},
+		{"an unknown function leads nowhere", sales, artifact.Access{Root: artifact.Result("", "missing")}.Reaching("orders"), ""},
+		{"an element of a struct leads nowhere", sales, book.Element().Reaching("orders"), ""},
+		{"an element of untyped elements leads nowhere", sales, artifact.Access{Root: collection}.Element().Reaching("lines"), ""},
+		{"a path that ends at an element is not a field", sales, book.Reaching("recent").Element(), ""},
+		{"a path that ends at a result is not a field", sales, book.Calling("Latest"), ""},
+		{"a function of a package that is not imported", sales, artifact.Access{Root: artifact.Result("app", "Open")}.Reaching("orders"), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			possession, found := project.Locate(tt.within, tt.access)
+			if got := labelOf(possession, found); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func labelOf(possession artifact.Possession, found bool) string {
+	if !found {
+		return ""
+	}
+	return possession.Label()
+}
+
+func TestProject_FluentMethodsReachAcrossFilesAndImports(t *testing.T) {
+	builder := func(path, pkg, method string) *artifact.Artifact {
+		return &artifact.Artifact{
+			Path: path, Package: pkg,
+			Behaviors: []artifact.Behavior{
+				{Name: method, OwnerType: "Query", ReturnType: "Query"},
+				{Name: "Run", OwnerType: "Query", ReturnType: "Rows"},
+			},
+		}
+	}
+	caller := &artifact.Artifact{
+		Path: "app/report.go", Package: "example.com/shop/app",
+		Imports: []artifact.Import{{Path: "example.com/shop/query"}},
+	}
+	project := artifact.Assemble([]*artifact.Artifact{
+		caller,
+		builder("app/filter.go", "example.com/shop/app", "Where"),
+		builder("query/query.go", "example.com/shop/query", "Limit"),
+		builder("other/other.go", "example.com/shop/other", "Skip"),
+	})
+
+	fluent := project.FluentMethods(caller)
+	if !fluent["Where"] || !fluent["Limit"] {
+		t.Errorf("got %v, want the fluent methods of the package and of its imports", fluent)
+	}
+	if fluent["Skip"] || fluent["Run"] {
+		t.Errorf("got %v, want neither a package that is not imported nor a method that returns another type", fluent)
+	}
+	fluent["Polluted"] = true
+	if project.FluentMethods(caller)["Polluted"] {
+		t.Error("the caller must not be able to change what the project knows")
+	}
+}

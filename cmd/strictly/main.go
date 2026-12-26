@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -13,98 +15,204 @@ import (
 	"github.com/djurnel/strictly/governance/compliance/auditing/verdict"
 )
 
-func main() {
-	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(2)
-	}
+// Exit codes of the command.
+const (
+	exitApproved = 0
+	exitRejected = 1
+	exitError    = 2 // Bad usage, an audit that could not run, or one that could not inspect everything
+)
 
-	switch os.Args[1] {
-	case "check":
-		runCheck(os.Args[2:])
-	case "explain":
-		runExplain(os.Args[2:])
-	case "axioms":
-		runListAxioms()
-	default:
-		printUsage()
-		os.Exit(2)
-	}
+const (
+	formatHuman = "human"
+	formatAgent = "agent"
+)
+
+const usage = `strictly — Deterministic architectural & design guardrail for AI-generated code
+
+Usage:
+  strictly check [path] [--axioms=all|id1,id2] [--format=human|agent]
+  strictly explain <axiom-id>
+  strictly axioms
+
+Exit codes:
+  0  approved: everything was inspected and no violation was found
+  1  rejected: at least one violation was found
+  2  error: bad usage, or files that could not be inspected and no violation found`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func runCheck(args []string) {
-	fs := flag.NewFlagSet("check", flag.ExitOnError)
-	axiomsFlag := fs.String("axioms", "all", "Comma-separated list of axioms to enforce (e.g., demeter/train-wreck)")
-	formatFlag := fs.String("format", "human", "Output format: human | agent")
-	_ = fs.Parse(args)
-
-	target := "."
-	if fs.NArg() > 0 {
-		target = fs.Arg(0)
+// run executes one command and returns its exit code.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return exitError
 	}
 
-	selected := parseAxiomFilter(*axiomsFlag)
+	switch args[0] {
+	case "check":
+		return runCheck(args[1:], stdout, stderr)
+	case "explain":
+		return runExplain(args[1:], stdout, stderr)
+	case "axioms":
+		return runListAxioms(stdout)
+	}
+	fmt.Fprintln(stderr, usage)
+	return exitError
+}
+
+// request is what a `check` command line asks for.
+type request struct {
+	target string
+	axioms []string
+	format string
+}
+
+// parseCheck reads the arguments of `check`. Flags may come before or after the path.
+func parseCheck(args []string) (request, error) {
+	flags := flag.NewFlagSet("check", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	axioms := flags.String("axioms", "all", "Comma-separated list of axioms to enforce (e.g., demeter/train-wreck)")
+	format := flags.String("format", formatHuman, "Output format: human | agent")
+
+	paths, err := positionals(flags, args)
+	if err != nil {
+		return request{}, err
+	}
+	if len(paths) > 1 {
+		return request{}, fmt.Errorf("check takes one path, got %d: %s", len(paths), strings.Join(paths, " "))
+	}
+	if *format != formatHuman && *format != formatAgent {
+		return request{}, fmt.Errorf("unknown format %q (want %q or %q)", *format, formatHuman, formatAgent)
+	}
+	return request{target: targetAmong(paths), axioms: parseAxiomFilter(*axioms), format: *format}, nil
+}
+
+// positionals parses the flags and returns the arguments that are not flags. The flag package
+// stops at the first of them, so parsing resumes after each one.
+func positionals(flags *flag.FlagSet, args []string) ([]string, error) {
+	if err := flags.Parse(args); err != nil {
+		return nil, err
+	}
+	if flags.NArg() == 0 {
+		return nil, nil
+	}
+	first, remaining := flags.Arg(0), flags.Args()[1:]
+	rest, err := positionals(flags, remaining)
+	return append([]string{first}, rest...), err
+}
+
+func targetAmong(paths []string) string {
+	if len(paths) == 0 {
+		return "."
+	}
+	return paths[0]
+}
+
+func runCheck(args []string, stdout, stderr io.Writer) int {
+	asked, err := parseCheck(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(stdout, usage)
+		return exitApproved
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "usage error: %v\n\n%s\n", err, usage)
+		return exitError
+	}
 
 	started := time.Now()
-	judgment, err := audit.Conduct(audit.Scope{
-		TargetPath:    target,
-		EnabledAxioms: selected,
-	})
+	judgment, err := audit.Conduct(audit.Scope{TargetPath: asked.target, EnabledAxioms: asked.axioms})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "audit error: %v\n", err)
-		os.Exit(2)
+		fmt.Fprintf(stderr, "audit error: %v\n", err)
+		return exitError
 	}
-	elapsed := time.Since(started)
 
-	renderVerdict(judgment, *formatFlag, elapsed)
-
-	if !judgment.IsApproved() {
-		os.Exit(1)
-	}
+	render(judgment, asked.format, time.Since(started), stdout, stderr)
+	return exitCodeOf(judgment)
 }
 
-func runExplain(args []string) {
+// exitCodeOf never approves an audit that left files out, even when nothing was found.
+func exitCodeOf(judgment verdict.Verdict) int {
+	if judgment.IsRejected() {
+		return exitRejected
+	}
+	if !judgment.IsComplete() {
+		return exitError
+	}
+	return exitApproved
+}
+
+func runExplain(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: strictly explain <axiom-id>")
-		os.Exit(2)
+		fmt.Fprintln(stderr, "usage: strictly explain <axiom-id>")
+		return exitError
 	}
 
 	doc, err := catalog.Explain(args[0])
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "explain error: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "explain error: %v\n", err)
+		return exitRejected
 	}
-	fmt.Println(doc)
+	fmt.Fprintln(stdout, doc)
+	return exitApproved
 }
 
-func runListAxioms() {
+func runListAxioms(stdout io.Writer) int {
 	for _, id := range catalog.AvailableAxioms() {
-		fmt.Println(id)
+		fmt.Fprintln(stdout, id)
+	}
+	return exitApproved
+}
+
+func render(v verdict.Verdict, format string, elapsed time.Duration, stdout, stderr io.Writer) {
+	if format == formatAgent {
+		renderForAgent(v, stdout)
+		return
+	}
+	renderForHuman(v, elapsed.Round(time.Microsecond), stdout, stderr)
+}
+
+// incompleteAxiom labels, in the agent format, a file that could not be inspected.
+// It is not an axiom: it tells the agent that the audit did not judge that file.
+const incompleteAxiom = "audit/incomplete"
+
+// renderForAgent prints the ultra-compact output: ~15 tokens per line to preserve LLM context window.
+func renderForAgent(v verdict.Verdict, stdout io.Writer) {
+	for _, viol := range v.Violations() {
+		fmt.Fprintf(stdout, "%s:%d|%s|%s\n", viol.At.Path, viol.At.Line, viol.Axiom, viol.Guidance)
+	}
+	for _, omitted := range v.Omissions() {
+		fmt.Fprintf(stdout, "%s:1|%s|not inspected: %s\n", omitted.Path, incompleteAxiom, omitted.Reason)
 	}
 }
 
-func renderVerdict(v verdict.Verdict, format string, elapsed time.Duration) {
-	if format == "agent" {
-		renderForAgent(v)
-		return
+func renderForHuman(v verdict.Verdict, elapsed time.Duration, stdout, stderr io.Writer) {
+	for _, viol := range v.Violations() {
+		fmt.Fprintf(stdout, "[%s] %s:%d:%d — %s\n", viol.Axiom, viol.At.Path, viol.At.Line, viol.At.Column, viol.Guidance)
 	}
+	for _, omitted := range v.Omissions() {
+		fmt.Fprintf(stderr, "warning: %s was not inspected: %s\n", omitted.Path, omitted.Reason)
+	}
+	fmt.Fprintln(stdout, summaryOf(v, elapsed))
+}
 
+func summaryOf(v verdict.Verdict, elapsed time.Duration) string {
 	if v.IsApproved() {
-		fmt.Printf("APPROVED: %d artifacts inspected in %s with 0 violations.\n", v.InspectedCount(), elapsed.Round(time.Microsecond))
-		return
+		return fmt.Sprintf("APPROVED: %d artifacts inspected in %s with 0 violations.", v.InspectedCount(), elapsed)
 	}
-
-	for _, viol := range v.Violations() {
-		fmt.Printf("[%s] %s:%d:%d — %s\n", viol.Axiom, viol.At.Path, viol.At.Line, viol.At.Column, viol.Guidance)
+	if v.IsRejected() {
+		return fmt.Sprintf("\nREJECTED: %d violation(s) across %d artifact(s) in %s.%s",
+			len(v.Violations()), v.InspectedCount(), elapsed, omittedNote(v))
 	}
-	fmt.Printf("\nREJECTED: %d violation(s) across %d artifact(s) in %s.\n", len(v.Violations()), v.InspectedCount(), elapsed.Round(time.Microsecond))
+	return fmt.Sprintf("INCOMPLETE: 0 violations across %d artifact(s) in %s.%s", v.InspectedCount(), elapsed, omittedNote(v))
 }
 
-// renderForAgent prints the ultra-compact output: ~15 tokens per violation to preserve LLM context window.
-func renderForAgent(v verdict.Verdict) {
-	for _, viol := range v.Violations() {
-		fmt.Printf("%s:%d|%s|%s\n", viol.At.Path, viol.At.Line, viol.Axiom, viol.Guidance)
+func omittedNote(v verdict.Verdict) string {
+	if v.IsComplete() {
+		return ""
 	}
+	return fmt.Sprintf(" %d file(s) could not be inspected.", len(v.Omissions()))
 }
 
 func parseAxiomFilter(raw string) []string {
@@ -116,13 +224,4 @@ func parseAxiomFilter(raw string) []string {
 		parts[i] = strings.TrimSpace(part)
 	}
 	return slices.DeleteFunc(parts, func(part string) bool { return part == "" })
-}
-
-func printUsage() {
-	fmt.Println(`strictly — Deterministic architectural & design guardrail for AI-generated code
-
-Usage:
-  strictly check [path] [--axioms=all|id1,id2] [--format=human|agent]
-  strictly explain <axiom-id>
-  strictly axioms`)
 }

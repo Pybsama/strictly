@@ -141,7 +141,7 @@ func fieldsDeclaredBy(fset *token.FileSet, path string, f *ast.Field) []artifact
 		IsCollection: ref.Shape == artifact.ShapeCollection,
 	}
 	if len(f.Names) == 0 {
-		pos := fset.Position(f.Type.Pos())
+		pos := fset.Position(f.Pos())
 		spec.Name = ref.Name
 		spec.IsEmbedded = true
 		spec.At = artifact.Location{Path: path, Line: pos.Line, Column: pos.Column}
@@ -172,7 +172,7 @@ func referenceOf(expr ast.Expr) artifact.Reference {
 	case *ast.ArrayType:
 		return sequenceReference(t)
 	case *ast.MapType:
-		return artifact.Reference{Shape: artifact.ShapeCollection}
+		return artifact.CollectionOf(referenceOf(t.Value))
 	case *ast.StructType:
 		return artifact.Reference{Shape: artifact.ShapeStruct}
 	case *ast.Ident:
@@ -187,7 +187,7 @@ func sequenceReference(t *ast.ArrayType) artifact.Reference {
 	if elem, ok := t.Elt.(*ast.Ident); ok && (elem.Name == "byte" || elem.Name == "rune") {
 		return artifact.Reference{Shape: artifact.ShapeOpaque}
 	}
-	return artifact.Reference{Shape: artifact.ShapeCollection}
+	return artifact.CollectionOf(referenceOf(t.Elt))
 }
 
 func qualifiedReference(t *ast.SelectorExpr) artifact.Reference {
@@ -237,10 +237,12 @@ func extractBehavior(fset *token.FileSet, path string, fn *ast.FuncDecl, importe
 
 	if fn.Type != nil && fn.Type.Results != nil && len(fn.Type.Results.List) > 0 {
 		b.ReturnType = unwrapTypeName(fn.Type.Results.List[0].Type)
+		b.Result = referenceOf(fn.Type.Results.List[0].Type)
 	}
 
 	if fn.Body != nil {
-		b.Blocks, b.Chains = inspectStmtList(fset, path, fn.Body.List, importedPkgs)
+		b.Blocks = blocksIn(fset, path, fn.Body)
+		b.Chains = chainsIn(fset, path, fn.Body, importedPkgs)
 	}
 
 	return b
@@ -252,152 +254,6 @@ func receiverOf(recv *ast.Field) (alias, typeName string) {
 		alias = recv.Names[0].Name
 	}
 	return alias, unwrapTypeName(recv.Type)
-}
-
-func inspectStmtList(
-	fset *token.FileSet,
-	path string,
-	stmts []ast.Stmt,
-	importedPkgs map[string]bool,
-) ([]artifact.Block, artifact.Chains) {
-	var blocks []artifact.Block
-	var chains artifact.Chains
-
-	for _, stmt := range stmts {
-		chains = append(chains, chainsIn(fset, path, stmt, importedPkgs)...)
-		blocks = append(blocks, controlBlocksIn(fset, path, stmt, importedPkgs)...)
-	}
-
-	return blocks, chains
-}
-
-// chainsIn collects all call chains present anywhere inside a statement.
-func chainsIn(fset *token.FileSet, path string, stmt ast.Stmt, importedPkgs map[string]bool) artifact.Chains {
-	var chains artifact.Chains
-	ast.Inspect(stmt, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if chain, ok := buildChain(fset, path, call, importedPkgs); ok {
-			chains = append(chains, chain)
-		}
-		return false // Avoid double-counting inner calls already captured in the chain
-	})
-	return chains
-}
-
-// controlBlocksIn returns the control block a statement opens, and nothing for any other statement.
-func controlBlocksIn(fset *token.FileSet, path string, stmt ast.Stmt, importedPkgs map[string]bool) []artifact.Block {
-	block, ok := extractControlBlock(fset, path, stmt, importedPkgs)
-	if !ok {
-		return nil
-	}
-	return []artifact.Block{block}
-}
-
-func extractControlBlock(
-	fset *token.FileSet,
-	path string,
-	stmt ast.Stmt,
-	importedPkgs map[string]bool,
-) (artifact.Block, bool) {
-	switch s := stmt.(type) {
-	case *ast.IfStmt:
-		pos := fset.Position(s.If)
-		children, _ := inspectStmtList(fset, path, s.Body.List, importedPkgs)
-		blk := artifact.Block{
-			Kind:     artifact.BlockIf,
-			At:       artifact.Location{Path: path, Line: pos.Line, Column: pos.Column},
-			Children: children,
-		}
-		if s.Else != nil {
-			elsePos := fset.Position(s.Else.Pos())
-			blk.HasElse = true
-			blk.ElseAt = artifact.Location{Path: path, Line: elsePos.Line, Column: elsePos.Column}
-
-			switch e := s.Else.(type) {
-			case *ast.BlockStmt:
-				elseChildren, _ := inspectStmtList(fset, path, e.List, importedPkgs)
-				blk.ElseBranch = &artifact.Block{
-					Kind:     artifact.BlockIf,
-					At:       blk.ElseAt,
-					Children: elseChildren,
-				}
-			case *ast.IfStmt:
-				if nestedIf, ok := extractControlBlock(fset, path, e, importedPkgs); ok {
-					blk.ElseBranch = &nestedIf
-				}
-			}
-		}
-		return blk, true
-
-	case *ast.ForStmt:
-		pos := fset.Position(s.For)
-		children, _ := inspectStmtList(fset, path, s.Body.List, importedPkgs)
-		return artifact.Block{
-			Kind:     artifact.BlockLoop,
-			At:       artifact.Location{Path: path, Line: pos.Line, Column: pos.Column},
-			Children: children,
-		}, true
-
-	case *ast.RangeStmt:
-		pos := fset.Position(s.For)
-		children, _ := inspectStmtList(fset, path, s.Body.List, importedPkgs)
-		return artifact.Block{
-			Kind:     artifact.BlockLoop,
-			At:       artifact.Location{Path: path, Line: pos.Line, Column: pos.Column},
-			Children: children,
-		}, true
-
-	case *ast.SwitchStmt:
-		pos := fset.Position(s.Switch)
-		children, _ := inspectStmtList(fset, path, s.Body.List, importedPkgs)
-		return artifact.Block{
-			Kind:     artifact.BlockSwitch,
-			At:       artifact.Location{Path: path, Line: pos.Line, Column: pos.Column},
-			Children: children,
-		}, true
-
-	case *ast.TypeSwitchStmt:
-		pos := fset.Position(s.Switch)
-		children, _ := inspectStmtList(fset, path, s.Body.List, importedPkgs)
-		return artifact.Block{
-			Kind:     artifact.BlockSwitch,
-			At:       artifact.Location{Path: path, Line: pos.Line, Column: pos.Column},
-			Children: children,
-		}, true
-	}
-
-	return artifact.Block{}, false
-}
-
-func buildChain(fset *token.FileSet, path string, expr ast.Expr, importedPkgs map[string]bool) (artifact.Chain, bool) {
-	initiator, steps := unwindChain(expr, nil)
-	if initiator == nil || len(steps) == 0 {
-		return artifact.Chain{}, false
-	}
-	pos := fset.Position(initiator.Pos())
-	return artifact.Chain{
-		Initiator:     initiator.Name,
-		IsPackageCall: importedPkgs[initiator.Name],
-		Steps:         steps,
-		At:            artifact.Location{Path: path, Line: pos.Line, Column: pos.Column},
-	}, true
-}
-
-// unwindChain walks a call chain from its last step back to the identifier that starts it.
-// It returns no initiator when the chain starts at anything other than an identifier.
-func unwindChain(expr ast.Expr, steps []string) (*ast.Ident, []string) {
-	switch node := expr.(type) {
-	case *ast.CallExpr:
-		return unwindChain(node.Fun, steps)
-	case *ast.SelectorExpr:
-		return unwindChain(node.X, append([]string{node.Sel.Name}, steps...))
-	case *ast.Ident:
-		return node, steps
-	}
-	return nil, nil
 }
 
 func unwrapTypeName(expr ast.Expr) string {

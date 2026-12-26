@@ -21,6 +21,9 @@ func TestConduct_StrictlyApprovesItself(t *testing.T) {
 	if judgment.InspectedCount() == 0 {
 		t.Fatalf("no artifacts inspected under %s", root)
 	}
+	for _, omission := range judgment.Omissions() {
+		t.Errorf("%s was not inspected: %s", omission.Path, omission.Reason)
+	}
 	for _, violation := range judgment.Violations() {
 		t.Errorf("%s:%d %s: %s", violation.At.Path, violation.At.Line, violation.Axiom, violation.Guidance)
 	}

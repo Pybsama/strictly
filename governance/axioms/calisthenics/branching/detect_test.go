@@ -53,3 +53,32 @@ func TestDetect(t *testing.T) {
 		}
 	})
 }
+
+func TestDetect_ReportsEveryElseOfAChain(t *testing.T) {
+	// if a {} else if b {} else { if c {} else {} }
+	lastElse := artifact.Block{
+		Kind: artifact.BlockIf,
+		Children: []artifact.Block{
+			{Kind: artifact.BlockIf, HasElse: true, ElseAt: artifact.Location{Line: 7}},
+		},
+	}
+	chained := artifact.Block{Kind: artifact.BlockIf, HasElse: true, ElseAt: artifact.Location{Line: 5}, ElseBranch: &lastElse}
+	target := &artifact.Artifact{
+		Behaviors: []artifact.Behavior{{
+			Name: "Pick",
+			Blocks: []artifact.Block{
+				{Kind: artifact.BlockIf, HasElse: true, ElseAt: artifact.Location{Line: 3}, ElseBranch: &chained},
+			},
+		}},
+	}
+
+	got := branching.Detect(branching.GuardClausesOnly(), target)
+	if len(got) != 3 {
+		t.Fatalf("got %d breaches, want 3: %+v", len(got), got)
+	}
+	for i, line := range []int{3, 5, 7} {
+		if got[i].At.Line != line {
+			t.Errorf("breach %d at line %d, want %d", i, got[i].At.Line, line)
+		}
+	}
+}

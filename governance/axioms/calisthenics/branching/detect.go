@@ -24,6 +24,7 @@ func inspectBlocks(behaviorName string, blocks []artifact.Block) []Breach {
 }
 
 // inspectBlock reporta o else do próprio bloco e depois desce pelos dois ramos.
+// O ramo else é inspecionado como bloco: em um `else if`, ele carrega o seu próprio else.
 func inspectBlock(behaviorName string, block artifact.Block) []Breach {
 	var breaches []Breach
 	if block.HasElse {
@@ -35,7 +36,7 @@ func inspectBlock(behaviorName string, block artifact.Block) []Breach {
 	}
 	breaches = append(breaches, inspectBlocks(behaviorName, block.Children)...)
 	if block.ElseBranch != nil {
-		breaches = append(breaches, inspectBlocks(behaviorName, block.ElseBranch.Children)...)
+		breaches = append(breaches, inspectBlock(behaviorName, *block.ElseBranch)...)
 	}
 	return breaches
 }

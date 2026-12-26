@@ -20,8 +20,15 @@ references:
 1. Inspect every `artifact.Behavior` (function or method) in an `artifact.Artifact`.
 2. Traverse its `ControlBlock` tree starting at depth `0` (the behavior body itself).
 3. Each nested control structure (`if`, `for`, `switch`, `select`) increments `depth` by `1`.
-4. **Violation Condition:** If `depth > max_depth` (default `1`), emit a violation at the offending block's location.
-5. **Note on `else if`:** Chained `else if` branches stay at the same logical decision level as the parent `if` unless a new block is nested inside them.
+4. **Violation Condition:** If `depth > max_depth` (default `1`), emit a violation at the offending block's location. The blocks nested inside an offending block are not reported again.
+5. **Note on `else if`:** Chained `else if` and `else` branches stay at the same logical decision level as the parent `if`; a block nested inside any of them is one level deeper.
+
+### 2.1 What opens a level
+- **`if`, `for`, `range`, `switch`, type `switch` and `select`** open a level.
+- **The clauses of a `switch` or `select`** (`case`, `default`) are not levels of their own: a statement inside a clause is one level below the `switch`. An `if` inside a `case` is therefore at depth `2`.
+- **A function literal (closure)** does not open a level and does not reset the count: its body continues at the depth where the literal is written. An `if` inside a closure passed to a call inside a `for` is at depth `2`. This holds wherever the literal appears: an argument, an assignment, a `return`, a `go` or a `defer`.
+- **A bare block (`{ ... }`) and a labeled statement** are transparent: they neither open a level nor hide what is inside them.
+- **The header of a statement** (the init, condition or range expression) belongs to the level of the statement itself, not to its body.
 
 ## 3. Refactoring Guide (For AI Agents & Developers)
 Apply **Extract Method** (Composing Methods): give each nested loop or conditional block a descriptive name that reveals *what* it does rather than *how* it iterates.
@@ -34,6 +41,19 @@ func ProcessOrders(orders []Order) {
             o.Ship()
         }
     }
+}
+```
+
+### ❌ Violation Example (nesting inside a closure)
+```go
+func ShipAll(orders Orders) {
+    orders.Each(func(o Order) {
+        for _, line := range o.Lines() { // depth 1
+            if line.InStock() {           // depth 2 -> Violation!
+                line.Ship()
+            }
+        }
+    })
 }
 ```
 

@@ -13,19 +13,25 @@ func Detect(boundary Boundary, project *artifact.Project, target *artifact.Artif
 		project = artifact.Assemble([]*artifact.Artifact{target})
 	}
 
-	fluentMethods := target.FluentMethods()
+	fluentMethods := project.FluentMethods(target)
 	var exposures []Exposure
 
 	for behavior := range target.AllBehaviors() {
 		ownedFields := project.FieldsOwnedBy(target, behavior.OwnerType)
 
 		behavior.EachChain(func(chain artifact.Chain) {
-			if !boundary.Allows(chain, behavior.OwnerAlias, ownedFields, fluentMethods) {
-				depth := chain.StrangerDepth(behavior.OwnerAlias, ownedFields)
-				exposures = append(exposures, newExposure(chain, depth, boundary.maxDepth))
-			}
+			exposures = append(exposures, boundary.exposedBy(chain, behavior.OwnerAlias, ownedFields, fluentMethods)...)
 		})
 	}
 
 	return exposures
+}
+
+// exposedBy devolve a exposição de uma cadeia que atravessa a fronteira, ou nada quando ela a respeita.
+func (b Boundary) exposedBy(chain artifact.Chain, ownerAlias string, ownedFields, fluentMethods map[string]bool) []Exposure {
+	if b.Allows(chain, ownerAlias, ownedFields, fluentMethods) {
+		return nil
+	}
+	depth := chain.StrangerDepth(ownerAlias, ownedFields)
+	return []Exposure{newExposure(chain, depth, b.maxDepth)}
 }

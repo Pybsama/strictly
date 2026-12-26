@@ -38,8 +38,11 @@ The **Law of Demeter (LoD)**, famously summarized as **"Don't talk to strangers"
 2. Inspect every `artifact.Chain` (`Initiator` + `Steps`) executed within the behavior:
    - **Package Scope Exclusion:** If `Chain.IsPackageCall == true` (e.g., `fmt.Println`), treat depth as `0` (module boundary, not an object traversal).
    - **Fluent Interface Exclusion:** If `allow_fluent` is enabled and `Chain.IsFluentPipeline == true` (every method in the chain returns the exact same type as its receiver), treat depth as `0` because the caller remains talking to the exact same immediate friend.
+     Fluent methods are resolved through the `Project`: the ones declared in the Artifact's own package, in any file, and the ones declared in the Project packages it imports. A builder that lives in an external library is not read, so its chains are still reported.
    - **Direct Owned Field Normalization:** If `Chain.Initiator` is the behavior's own receiver (`this`/`self`/`c`) and `Steps[0]` is a direct field owned by `Behavior.OwnerType` (e.g., `c.wallet.Deduct()`), discount the first hop (`StrangerDepth = len(Steps) - 1`). The fields of `Behavior.OwnerType` are resolved through the `Project`, within the Artifact's own package: in languages such as Go a type and its methods may be declared in different files.
    - **Violation Condition:** If `StrangerDepth > max_depth` (default `1`), emit a violation at `Chain.At`.
+3. **Where chains are looked for:** everywhere in the behavior, including the arguments of another call (`log.Print(customer.GetWallet().GetBalance())`) and the bodies of function literals (closures).
+4. **Where a chain starts:** at the name its first hop is called on. Indexing, slicing, dereferencing, parentheses and type assertions are transparent, so `orders[0].Customer().Wallet()` starts at `orders` and is two hops deep. A chain that starts at the result of a function (`load().Customer().Wallet()`) starts at that function, and one that starts at a composite literal (`Cart{}.Items().First()`) starts at its type. A chain that starts at any other expression, such as a called function literal, is not reported.
 
 ## 3. Known Exceptions & False Positives (Edge Cases)
 To keep analysis deterministic and free of brittle naming heuristics across languages, the dialect inspector and rule enforce these structural boundaries:

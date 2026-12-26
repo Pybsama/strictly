@@ -1,6 +1,10 @@
 package artifact
 
-import "path"
+import (
+	"maps"
+	"path"
+	"strings"
+)
 
 // resolutionDepth limita quantos saltos de alias, tipo definido ou campo embutido são seguidos,
 // protegendo a resolução contra declarações cíclicas.
@@ -52,7 +56,14 @@ func (d Declaration) adopting(inner Declaration) Declaration {
 // Nature é o que uma Reference realmente é depois de resolvida no Project.
 type Nature struct {
 	Shape       Shape
-	Declaration Declaration // Tipo declarado por trás da natureza; zero para coleção direta ou tipo opaco
+	Declaration Declaration // Tipo declarado por trás da natureza; zero para coleção direta ou tipo de fora do Project
+	element     Reference   // Tipo dos elementos, quando a natureza é uma coleção
+	written     *Artifact   // Artifact onde o tipo dos elementos foi escrito
+}
+
+// IsDeclared informa se há um tipo declarado no Project por trás da natureza.
+func (n Nature) IsDeclared() bool {
+	return n.Declaration.IsDeclared()
 }
 
 func (n Nature) IsStruct() bool {
@@ -135,16 +146,63 @@ func (n packageNames) record(source *Artifact) {
 	n[source.Package] = source.PackageName
 }
 
+// fluency guarda, por pacote, os nomes dos métodos de Fluent Interface.
+type fluency map[string]map[string]bool
+
+func (f fluency) record(source *Artifact) {
+	if f[source.Package] == nil {
+		f[source.Package] = make(map[string]bool)
+	}
+	maps.Copy(f[source.Package], source.FluentMethods())
+}
+
+// within devolve uma cópia dos métodos fluentes de um pacote.
+func (f fluency) within(pkg string) map[string]bool {
+	known := make(map[string]bool, len(f[pkg]))
+	maps.Copy(known, f[pkg])
+	return known
+}
+
+// routine identifica uma função ou método pelo dono e pelo nome; funções têm dono sem nome.
+type routine struct {
+	Owner Identity
+	Name  string
+}
+
+// outcome é o que uma função ou método devolve, junto do Artifact onde foi escrito.
+type outcome struct {
+	result  Reference
+	written *Artifact
+}
+
+type outcomes map[routine]outcome
+
+func (o outcomes) record(source *Artifact) {
+	for behavior := range source.AllBehaviors() {
+		o.recordOne(source, behavior)
+	}
+}
+
+func (o outcomes) recordOne(source *Artifact, behavior Behavior) {
+	if !behavior.ReturnsTraceable() {
+		return
+	}
+	performed := routine{Owner: Identity{Package: source.Package, Name: behavior.OwnerType}, Name: behavior.Name}
+	o[performed] = outcome{result: behavior.Result, written: source}
+}
+
 // Project é o corpo de código que uma auditoria pode consultar para entender o seu alvo.
 // Ele termina onde começam as bibliotecas externas: tipos de fora não são resolvidos.
 type Project struct {
 	declarations declarations
 	packages     packageNames
+	fluent       fluency
+	outcomes     outcomes
 }
 
 // Assemble reúne as declarações de tipo de todos os Artifacts em um Project.
 func Assemble(artifacts []*Artifact) *Project {
-	project := &Project{declarations: declarations{}, packages: packageNames{}}
+	project := &Project{declarations: declarations{}, packages: packageNames{}, fluent: fluency{}, outcomes: outcomes{}}
 	for _, source := range artifacts {
 		project.admit(source)
 	}
@@ -156,6 +214,8 @@ func (p *Project) admit(source *Artifact) {
 		return
 	}
 	p.packages.record(source)
+	p.fluent.record(source)
+	p.outcomes.record(source)
 	for spec := range source.AllTypes() {
 		p.declarations.record(source, spec)
 	}
@@ -172,6 +232,16 @@ func (p *Project) Declares(id Identity) bool {
 func (p *Project) FieldsOwnedBy(within *Artifact, typeName string) map[string]bool {
 	owner, _ := p.declared(within, Named("", typeName))
 	return owner.fieldNames()
+}
+
+// FluentMethods devolve os métodos de Fluent Interface que o Artifact pode encadear:
+// os do seu próprio pacote, em qualquer arquivo, e os dos pacotes do Project que ele importa.
+func (p *Project) FluentMethods(within *Artifact) map[string]bool {
+	fluent := p.fluent.within(within.Package)
+	for imported := range within.AllImports() {
+		maps.Copy(fluent, p.fluent[imported.Path])
+	}
+	return fluent
 }
 
 // NatureOf resolve uma Reference escrita em um Artifact, atravessando alias e tipos definidos.
@@ -197,7 +267,8 @@ func (p *Project) Possessions(within *Artifact, spec TypeSpec) []Possession {
 	return possessions
 }
 
-// Locate segue um Access campo a campo até a posse final (ex: order.cart.items).
+// Locate segue um Access passo a passo até a posse final (ex: order.cart.items),
+// atravessando elementos de coleção e resultados de método.
 func (p *Project) Locate(within *Artifact, subject Access) (Possession, bool) {
 	if !subject.ReachesField() {
 		return Possession{}, false
@@ -205,13 +276,46 @@ func (p *Project) Locate(within *Artifact, subject Access) (Possession, bool) {
 	return p.follow(p.NatureOf(within, subject.Root), subject.Path)
 }
 
-// follow desce um campo por vez; o último passo do caminho é a posse procurada.
+// follow desce um passo por vez; o último passo do caminho é a posse procurada.
 func (p *Project) follow(holder Nature, steps Path) (Possession, bool) {
-	reached, found := p.possessionOf(holder, steps[0])
-	if !found || len(steps) == 1 {
-		return reached, found
+	if len(steps) == 1 {
+		return p.possessionOf(holder, steps[0])
 	}
-	return p.follow(reached.Nature, steps[1:])
+	next, found := p.past(holder, steps[0])
+	if !found {
+		return Possession{}, false
+	}
+	return p.follow(next, steps[1:])
+}
+
+// past devolve a natureza alcançada depois de um passo intermediário do caminho.
+func (p *Project) past(holder Nature, step string) (Nature, bool) {
+	if step == elementStep {
+		return p.elementOf(holder)
+	}
+	if method, isCall := strings.CutSuffix(step, callSuffix); isCall {
+		return p.resultOf(holder, method)
+	}
+	reached, found := p.possessionOf(holder, step)
+	return reached.Nature, found
+}
+
+// elementOf devolve a natureza dos elementos de uma coleção.
+func (p *Project) elementOf(holder Nature) (Nature, bool) {
+	if !holder.IsCollection() {
+		return Nature{}, false
+	}
+	return p.NatureOf(holder.written, holder.element), true
+}
+
+// resultOf devolve a natureza do que um método do tipo declarado devolve.
+// Métodos promovidos de tipos embutidos e métodos de interface não são resolvidos.
+func (p *Project) resultOf(holder Nature, method string) (Nature, bool) {
+	returned, found := p.outcomes[routine{Owner: holder.Declaration.Identity, Name: method}]
+	if !found || !holder.IsDeclared() {
+		return Nature{}, false
+	}
+	return p.NatureOf(returned.written, returned.result), true
 }
 
 func (p *Project) possessionOf(holder Nature, fieldName string) (Possession, bool) {
@@ -260,7 +364,10 @@ func (p *Project) promotedField(owner Declaration, embedded FieldSpec, name stri
 
 func (p *Project) natureOf(within *Artifact, ref Reference, depth int) Nature {
 	if ref.Shape == ShapeCollection {
-		return Nature{Shape: ShapeCollection}
+		return Nature{Shape: ShapeCollection, element: ref.Element(), written: within}
+	}
+	if ref.Shape == ShapeResult {
+		return p.natureOfResult(within, ref, depth)
 	}
 	declaration, found := p.declared(within, ref)
 	if !found || depth >= resolutionDepth {
@@ -269,20 +376,36 @@ func (p *Project) natureOf(within *Artifact, ref Reference, depth int) Nature {
 	return p.natureOfDeclaration(declaration, depth)
 }
 
+// natureOfResult resolve o que uma função de pacote devolve. Quando não há função com esse nome,
+// a chamada é lida como conversão para o tipo de mesmo nome (ex: Cart(x)).
+func (p *Project) natureOfResult(within *Artifact, ref Reference, depth int) Nature {
+	if within == nil || depth >= resolutionDepth {
+		return Nature{Shape: ShapeOpaque}
+	}
+	pkg, _ := p.packageBehind(within, ref.Qualifier)
+	returned, found := p.outcomes[routine{Owner: Identity{Package: pkg}, Name: ref.Name}]
+	if !found {
+		return p.natureOf(within, Named(ref.Qualifier, ref.Name), depth+1)
+	}
+	return p.natureOf(returned.written, returned.result, depth+1)
+}
+
 func (p *Project) natureOfDeclaration(declaration Declaration, depth int) Nature {
 	underlying := declaration.Spec.Underlying
 	if underlying.Shape == ShapeStruct {
 		return Nature{Shape: ShapeStruct, Declaration: declaration}
 	}
 	inner := p.natureOf(declaration.source, underlying, depth+1)
-	if declaration.Spec.IsAlias || inner.Shape == ShapeOpaque {
+	if declaration.Spec.IsAlias {
 		return inner
 	}
 	if inner.IsStruct() {
 		return Nature{Shape: ShapeStruct, Declaration: declaration.adopting(inner.Declaration)}
 	}
-	// Tipo definido sobre uma coleção: é ele o tipo dedicado.
-	return Nature{Shape: ShapeCollection, Declaration: declaration}
+	// Tipo definido sobre uma coleção é o tipo dedicado dela; sobre qualquer outra coisa
+	// (interface, função, primitivo) é opaco, mas continua sendo o dono dos seus métodos.
+	inner.Declaration = declaration
+	return inner
 }
 
 func (p *Project) declared(within *Artifact, ref Reference) (Declaration, bool) {

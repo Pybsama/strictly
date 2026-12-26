@@ -24,6 +24,7 @@ func walkBlocks(ceiling Ceiling, behaviorName string, blocks []artifact.Block, d
 }
 
 // walkBlock reporta o bloco que passa do Ceiling ou desce pelos seus dois ramos.
+// O ramo else fica no mesmo nível de decisão do if, inclusive ao longo de uma cadeia de `else if`.
 func walkBlock(ceiling Ceiling, behaviorName string, block artifact.Block, depth int) []Breach {
 	if ceiling.ExceededBy(depth) {
 		// Não reporta filhos do mesmo bloco já violado para evitar ruído de tokens
@@ -37,7 +38,7 @@ func walkBlock(ceiling Ceiling, behaviorName string, block artifact.Block, depth
 	}
 	breaches := walkBlocks(ceiling, behaviorName, block.Children, depth+1)
 	if block.ElseBranch != nil {
-		breaches = append(breaches, walkBlocks(ceiling, behaviorName, block.ElseBranch.Children, depth+1)...)
+		breaches = append(breaches, walkBlock(ceiling, behaviorName, *block.ElseBranch, depth)...)
 	}
 	return breaches
 }

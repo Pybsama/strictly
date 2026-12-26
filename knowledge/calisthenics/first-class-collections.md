@@ -38,8 +38,8 @@ references:
   - *Aggregation:* any other function of `slices`, `maps` or `sort` that receives `f` (`Contains`, `Index`, `Max`, `Keys`, ...).
 
 ### 2.2 Default level (`level: default`)
-1. For each `Behavior`, take its `Handling` list. Each Handling names a subject: the type of a root variable and a path of field names (`c.items`, `order.cart.items`).
-2. Resolve the subject through the `Project`: the root type must be a struct declared in the Project, and each step must be a field of the struct reached so far. A subject that cannot be resolved is skipped.
+1. For each `Behavior`, take its `Handling` list. Each Handling names a subject: where a value comes from (the type of a variable, or the function that returned it) and a path of steps that ends at a field (`c.items`, `order.cart.items`). A step is a field name, an element of a Collection (`orders[i]`, a `range` variable) or the result of a method (`repo.Cart()`).
+2. Resolve the subject through the `Project`, one step at a time: a field must belong to the struct reached so far, an element must come from a Collection whose element type is declared in the Project, and a method must be declared on the type reached so far. A subject that cannot be resolved is skipped.
 3. If the final field is not a Collection, skip it.
 4. **Violation Condition:** the field is a Collection and the Behavior is not a method of the field's Home. Report at the Handling's location.
 
@@ -49,8 +49,11 @@ Apply the default level, and additionally:
 
 ### 2.4 Resolution
 - Type declarations are resolved across files and packages of the Project by import path and type name. Packages outside the audit target are read when the target depends on them. External libraries are never read: a type that lives outside the Project is unresolved and is not treated as a Collection.
-- Variable types are inferred syntactically within one function: the receiver, parameters, named results, `var x T`, `x := T{}`, `x := &T{}`, `x := new(T)`, and package-level variables declared in the same file.
+- Variable types are inferred syntactically within one function: the receiver, parameters, named results, `var x T`, `x := T{}`, `x := &T{}`, `x := new(T)`, `x := make(T, n)`, and package-level variables declared in the same file.
 - Simple local aliases are followed: after `items := c.items`, `p := &c.items` or `cart := o.cart`, operations on `items`, `*p` or `cart.items` count as operations on the original field. An alias ends when the variable is assigned something else.
+- **Elements:** the value variable of a `range`, an indexed element (`orders[i]`) and a map lookup (`v, ok := byName[k]`) stand for an element of the Collection, whether it is a field, a variable or a parameter. `for _, o := range orders { o.lines = append(o.lines, l) }` handles `Order.lines`.
+- **Results:** a call stands for what it returns, taken from the declaration of the function or method in the Project: `repo.Cart().items`, `cart := load()`, `cart, err := repo.Find()` (the first result). A conversion (`Cart(x)`) stands for the type it converts to.
+- **Scopes:** a name declared inside a block, a statement header or a function literal shadows the outer name only until that scope ends. An assignment (`=`) inside a block or a closure changes the outer variable.
 - **Complexity:** $O(N)$ over the nodes of each audited file, plus one read of each Project package the target depends on.
 
 ## 3. Known Exceptions & False Positives (Edge Cases)
@@ -63,7 +66,8 @@ These **MUST NOT** trigger a violation:
 - **Handing the field over whole:** returning `f` or passing it to a function outside `slices`, `maps` and `sort`.
 
 Known blind spots, by design of the syntactic analysis:
-- A Collection reached through a function result (`repo.Cart().items`), through a range variable (`for _, o := range orders { o.lines = ... }`) or through a variable whose type is not written in the function is not resolved.
+- A Collection reached through a variable whose type is not written in the function is not resolved: the result of a call through a function value, a channel receive, a type assertion, the variable of a `range` over an iterator function, or a Collection of Collections (`[][]Order`).
+- The result of a method is resolved only when the method is declared on the type itself: methods promoted from an embedded type, methods of an interface and methods of generic instantiations are not followed.
 - Manipulation inside an auxiliary function that receives the Collection as an argument is not traced.
 - Package-level functions, including constructors, are not methods of the Home: build the Collection with a composite literal or a method.
 - Collections held in local variables and parameters are out of scope; the axiom judges fields.

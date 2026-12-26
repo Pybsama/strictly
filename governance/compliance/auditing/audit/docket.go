@@ -34,10 +34,17 @@ func newDocket(enabled func(string) bool, custody collections.Custody) docket {
 	}
 }
 
-// hearing is the outcome of inspecting one file; source is nil when the file could not be inspected.
+// hearing is the outcome of inspecting one file: the Artifact and the Violations found in it,
+// or the Omission that says why the file could not be inspected.
 type hearing struct {
 	source     *artifact.Artifact
 	violations []verdict.Violation
+	omissions  []verdict.Omission
+}
+
+// unheard is the hearing of a file that could not be inspected.
+func unheard(path string, cause error) hearing {
+	return hearing{omissions: []verdict.Omission{{Path: path, Reason: cause.Error()}}}
 }
 
 // joining adds the inspected Artifact to the list, when there is one.
@@ -48,11 +55,38 @@ func (h hearing) joining(sources []*artifact.Artifact) []*artifact.Artifact {
 	return append(sources, h.source)
 }
 
+// hearings holds the outcome of every file of the audit target, in the order of the files.
+type hearings []hearing
+
+// sources returns the Artifacts that could be inspected.
+func (h hearings) sources() []*artifact.Artifact {
+	var inspected []*artifact.Artifact
+	for _, held := range h {
+		inspected = held.joining(inspected)
+	}
+	return inspected
+}
+
+func (h hearings) violations() []verdict.Violation {
+	var found []verdict.Violation
+	for _, held := range h {
+		found = append(found, held.violations...)
+	}
+	return found
+}
+
+func (h hearings) omissions() []verdict.Omission {
+	var omitted []verdict.Omission
+	for _, held := range h {
+		omitted = append(omitted, held.omissions...)
+	}
+	return omitted
+}
+
 // inspect reads every file with a bounded pool of workers and judges it with the axioms
 // that need nothing beyond the file itself.
-// It returns the Artifacts that could be inspected and the Violations found in them.
-func (d docket) inspect(files []string) ([]*artifact.Artifact, []verdict.Violation) {
-	hearings := make([]hearing, len(files))
+func (d docket) inspect(files []string) hearings {
+	held := make(hearings, len(files))
 	pending := make(chan int, len(files))
 	for i := range files {
 		pending <- i
@@ -61,31 +95,27 @@ func (d docket) inspect(files []string) ([]*artifact.Artifact, []verdict.Violati
 
 	var workers sync.WaitGroup
 	for range min(runtime.NumCPU(), len(files)) {
-		workers.Go(func() {
-			for i := range pending {
-				hearings[i] = d.hear(files[i])
-			}
-		})
+		workers.Go(func() { d.drain(pending, files, held) })
 	}
 	workers.Wait()
+	return held
+}
 
-	var inspected []*artifact.Artifact
-	var violations []verdict.Violation
-	for _, held := range hearings {
-		inspected = held.joining(inspected)
-		violations = append(violations, held.violations...)
+// drain hears the pending files one at a time; each worker writes only to the slots it takes.
+func (d docket) drain(pending <-chan int, files []string, held hearings) {
+	for i := range pending {
+		held[i] = d.hear(files[i])
 	}
-	return inspected, violations
 }
 
 func (d docket) hear(path string) hearing {
 	src, err := os.ReadFile(path)
 	if err != nil {
-		return hearing{}
+		return unheard(path, err)
 	}
 	source, err := golang.Inspect(path, src)
 	if err != nil {
-		return hearing{}
+		return unheard(path, err)
 	}
 	return hearing{source: source, violations: d.judge(source)}
 }
@@ -108,20 +138,24 @@ func (d docket) dedicatedAmong(configured []artifact.Identity) []artifact.Identi
 }
 
 // judgeAcross judges the inspected Artifacts with the axioms that need the Project.
-func (d docket) judgeAcross(inspected []*artifact.Artifact, dedicated []artifact.Identity) ([]verdict.Violation, error) {
+// It also returns the files of the Project that could not be read to resolve types.
+func (d docket) judgeAcross(
+	inspected []*artifact.Artifact,
+	dedicated []artifact.Identity,
+) ([]verdict.Violation, []verdict.Omission, error) {
 	if !d.needsProject() {
-		return nil, nil
+		return nil, nil, nil
 	}
-	project, err := assembleProject(inspected, d.dedicatedAmong(dedicated))
+	project, unread, err := assembleProject(inspected, d.dedicatedAmong(dedicated))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var violations []verdict.Violation
 	for _, source := range inspected {
 		violations = append(violations, d.exposures(project, source)...)
 		violations = append(violations, d.misplaced(project, source)...)
 	}
-	return violations, nil
+	return violations, unread, nil
 }
 
 func (d docket) exposures(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {

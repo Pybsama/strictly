@@ -251,3 +251,58 @@ func TestDetect_OwnerTypeDeclaredInAnotherArtifact(t *testing.T) {
 		}
 	})
 }
+
+func TestDetect_FluentMethodsDeclaredOutsideTheArtifact(t *testing.T) {
+	boundary := trust.Establish(1, true)
+	fluent := func(path, pkg string) *artifact.Artifact {
+		return &artifact.Artifact{
+			Path:    path,
+			Package: pkg,
+			Behaviors: []artifact.Behavior{
+				{Name: "Where", OwnerType: "Query", ReturnType: "Query"},
+				{Name: "Limit", OwnerType: "Query", ReturnType: "Query"},
+			},
+		}
+	}
+	caller := func(imports ...artifact.Import) *artifact.Artifact {
+		return &artifact.Artifact{
+			Path:    "app/report.go",
+			Package: "example.com/shop/app",
+			Imports: imports,
+			Behaviors: []artifact.Behavior{{
+				Name:   "Report",
+				Chains: []artifact.Chain{{Initiator: "q", Steps: []string{"Where", "Limit", "Run"}, At: artifact.Location{Line: 9}}},
+			}},
+		}
+	}
+
+	t.Run("compliant: the builder lives in another file of the package", func(t *testing.T) {
+		report := caller()
+		project := artifact.Assemble([]*artifact.Artifact{fluent("app/query.go", "example.com/shop/app"), report})
+		if got := trust.Detect(boundary, project, report); len(got) != 0 {
+			t.Fatalf("got %+v, want no exposure", got)
+		}
+	})
+
+	t.Run("compliant: the builder lives in an imported package of the Project", func(t *testing.T) {
+		report := caller(artifact.Import{Path: "example.com/shop/query"})
+		project := artifact.Assemble([]*artifact.Artifact{fluent("query/query.go", "example.com/shop/query"), report})
+		if got := trust.Detect(boundary, project, report); len(got) != 0 {
+			t.Fatalf("got %+v, want no exposure", got)
+		}
+	})
+
+	t.Run("violation: a builder of a package the Artifact does not import lends nothing", func(t *testing.T) {
+		report := caller()
+		project := artifact.Assemble([]*artifact.Artifact{fluent("query/query.go", "example.com/shop/query"), report})
+		if got := trust.Detect(boundary, project, report); len(got) != 1 {
+			t.Fatalf("got %+v, want 1 exposure", got)
+		}
+	})
+
+	t.Run("violation: without a project the builder of another file is unknown", func(t *testing.T) {
+		if got := trust.Detect(boundary, nil, caller()); len(got) != 1 {
+			t.Fatalf("got %+v, want 1 exposure", got)
+		}
+	})
+}
