@@ -26,7 +26,8 @@ make build        # writes bin/strictly
 strictly check                      # audit the current directory
 strictly check ./internal/billing   # audit one directory or one file
 strictly check --diff               # only the files that changed since the last commit
-strictly check --diff=lines         # only the violations on lines that changed
+strictly check --diff=new           # only the violations your change brought
+strictly check --diff=new --since=origin/main   # the same, for a whole branch or pull request
 strictly check --format=agent       # one compact line per violation, for an AI agent
 strictly axioms                     # list the axioms
 strictly explain demeter/train-wreck   # print the specification of an axiom
@@ -118,7 +119,18 @@ axioms:
 strictly check --diff
 ```
 
-`--diff` judges each changed file whole. On a code base that already has violations, `--diff=lines` reports only the ones on the lines you touched.
+`--diff` judges each changed file whole, old violations included. On a code base that already has violations, use `--diff=new`: it reports only the ones your change brought, wherever they show up.
+
+```sh
+#!/bin/sh
+strictly check --diff=new
+```
+
+In CI, compare with the branch the pull request targets:
+
+```sh
+strictly check --diff=new --since=origin/main
+```
 
 ## Development
 

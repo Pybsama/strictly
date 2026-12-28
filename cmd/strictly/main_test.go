@@ -55,9 +55,11 @@ func TestParseCheck(t *testing.T) {
 		{"flags after the path", []string{"pkg", "--format=agent", "--axioms=demeter"}, "pkg [demeter] agent"},
 		{"flags around the path", []string{"-format", "agent", "pkg", "-axioms", "a, b ,,"}, "pkg [a b] agent"},
 		{"all axioms", []string{"--axioms=all"}, ". [all] human"},
-		{"only some axioms", []string{"--only=demeter, calisthenics/no-else"}, ". [] human [demeter calisthenics/no-else] "},
+		{"only some axioms", []string{"--only=demeter, calisthenics/no-else"}, ". [] human [demeter calisthenics/no-else]  "},
 		{"changed files", []string{"--diff", "pkg"}, "pkg [] human [] files"},
-		{"changed lines", []string{"pkg", "--diff=lines"}, "pkg [] human [] lines"},
+		{"new violations", []string{"pkg", "--diff=new"}, "pkg [] human [] new"},
+		{"changes since a commit", []string{"--since=main"}, ". [] human [] files main"},
+		{"new violations since a commit", []string{"--diff=new", "--since", "v1"}, ". [] human [] new v1"},
 		{"unknown diff mode", []string{"--diff=words"}, "error: invalid"},
 		{"two paths", []string{"a", "b"}, "error: check takes one path"},
 		{"unknown format", []string{"--format=json"}, "error: unknown format"},
@@ -66,7 +68,7 @@ func TestParseCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			asked, err := parseCheck(tt.args)
-			got := fmt.Sprintf("%s %v %s %v %s", asked.target, asked.axioms, asked.format, asked.only, asked.diff)
+			got := fmt.Sprintf("%s %v %s %v %s %s", asked.target, asked.axioms, asked.format, asked.only, asked.diff, asked.since)
 			if err != nil {
 				got = "error: " + err.Error()
 			}

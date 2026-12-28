@@ -18,33 +18,20 @@ import (
 )
 
 // Scope is what an Audit is asked to judge: a path, optionally an explicit selection of axioms,
-// and optionally only the files that changed since the last commit.
+// and optionally only what changed since a commit.
 type Scope struct {
 	TargetPath    string
 	EnabledAxioms Selection
 	OnlyAxioms    Selection // When not empty, the audit enforces these axioms and no other
-	ChangedOnly   bool
-	ChangedLines  bool // With ChangedOnly, keep only the Violations on lines that changed
-}
-
-// narrowed keeps the Violations the Scope asks about: all of them, or only the ones on lines
-// that changed since the last commit.
-func (s Scope) narrowed(found []verdict.Violation) ([]verdict.Violation, error) {
-	if !s.ChangedOnly || !s.ChangedLines {
-		return found, nil
-	}
-	differing := changesUnder(s.TargetPath)
-	changed, err := differing.touched()
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(found, func(violation verdict.Violation) bool { return !changed.holds(violation) }), nil
+	ChangedOnly   bool      // Judge only the files that changed
+	NewOnly       bool      // Judge everything and report only the Violations the change brought
+	Since         string    // The commit to compare with; empty for the last commit
 }
 
 // files lists what the Scope asks to judge, among the files the audit covers.
 func (s Scope) files(covered coverage) ([]string, error) {
 	if s.ChangedOnly {
-		return covered.changed(s.TargetPath)
+		return covered.changed(s.TargetPath, s.Since)
 	}
 	return covered.discover(s.TargetPath)
 }
@@ -63,6 +50,15 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
+	if scope.NewOnly {
+		return scope.judgeChange(&terms)
+	}
+	return scope.judge(&terms)
+}
+
+// judge audits what the Scope names under the terms of a Charter.
+func (s Scope) judge(terms *charter.Charter) (verdict.Verdict, error) {
+	scope := s
 	covered := coverage{tests: terms.JudgesTests()}
 	files, err := scope.files(covered)
 	if err != nil {
@@ -73,7 +69,7 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 		return verdict.Verdict{}, err
 	}
 
-	axioms := newDocket(scope.enforcing(&terms), &terms, custody)
+	axioms := newDocket(scope.enforcing(terms), terms, custody)
 	heard := axioms.inspect(files)
 	if len(files) > 0 && heard.judgedNothing() {
 		return verdict.Verdict{}, fmt.Errorf("nothing to inspect in %s: every Go file found is generated", scope.TargetPath)
@@ -84,10 +80,7 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	violations, err := scope.narrowed(append(heard.violations(), acrossProject...))
-	if err != nil {
-		return verdict.Verdict{}, err
-	}
+	violations := append(heard.violations(), acrossProject...)
 	omissions := append(heard.omissions(), unread...)
 
 	slices.SortFunc(violations, byLocation)

@@ -95,8 +95,10 @@ Flags of `check` may come before or after the path.
 
 `strictly check --diff [path]` judges only the files under the path that changed since the last commit: modified, staged or not yet tracked, as Git reports them. It is meant for a pre-commit hook and for the loop of an AI agent.
 
-- `--diff` (or `--diff=files`) judges each changed file whole. `--diff=lines` judges the same files and then keeps only the violations that sit on a line that was added or rewritten; a file Git does not track yet is new as a whole. Types are still resolved across the Project.
-- With `--diff=lines`, a violation reported away from the change is dropped: a struct that passes its limit of fields is reported at the type, not at the field that was added.
+- `--diff` (or `--diff=files`) judges each changed file whole and nothing else. It is the fastest, and it reports the violations those files already had.
+- `--diff=new` reports only the violations the change brought. It audits the whole target as it is now and as it was at the commit the changes are counted from, under the configuration of today, and drops every violation that was already there. A violation is the same when it has the same file, axiom and guidance; its line may have moved. Because both audits judge everything, a violation is found in a file that did not change when its cause is in another.
+- With `--diff=new`, a file that was renamed or moved brings all its violations as new, and when a file has more violations with the same axiom and the same guidance than before, nothing tells the new ones from the old ones, so every one of them is reported, old ones included. The guidance names the function or type, so this happens only within one declaration: a second `else` added to a function that already had one reports both. A target that did not exist at that commit has every violation new.
+- `--since=<commit>` counts the changes from where the current branch left that commit (a branch, a tag or a hash) instead of from the last commit, so that `--diff=new --since=origin/main` reports what a pull request brings. Alone, it implies `--diff`.
 - The same files are left out as in a full audit: tests (unless `tests: true`), generated files and the directories that are never walked.
 - When nothing changed, the audit approves with `0 artifacts` and exits `0`.
 - Outside a Git repository, or in one without a commit, it is an error and exits `2`.

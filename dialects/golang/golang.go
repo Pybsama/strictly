@@ -127,8 +127,11 @@ func (i initializing) behaviorOf(spec *ast.ValueSpec) artifact.Behaviors {
 	for _, value := range written {
 		chains = append(chains, chainsIn(i.fset, i.path, value, i.packages, seen.origins)...)
 	}
+	start, end := i.fset.Position(spec.Pos()), i.fset.Position(spec.End())
 	behavior := artifact.Behavior{
 		Name:      spec.Names[0].Name,
+		LineCount: end.Line - start.Line + 1,
+		At:        artifact.Location{Path: i.path, Line: start.Line, Column: start.Column},
 		Blocks:    blocksIn(i.fset, i.path, written...),
 		Chains:    chains,
 		Handlings: seen.handlings,

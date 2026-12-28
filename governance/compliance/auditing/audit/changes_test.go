@@ -81,28 +81,89 @@ func TestConduct_JudgesOnlyWhatChangedSinceTheLastCommit(t *testing.T) {
 		}
 	})
 
-	t.Run("with changed lines only, a violation on an untouched line is dropped", func(t *testing.T) {
+	rendered := func(scope audit.Scope) string {
+		scope.TargetPath = filepath.Join(root, scope.TargetPath)
+		judgment, err := audit.Conduct(scope)
+		if err != nil {
+			t.Fatalf("unexpected audit error: %v", err)
+		}
+		lines := make([]string, 0, judgment.ViolationCount())
+		for _, v := range judgment.Violations() {
+			rel, _ := filepath.Rel(root, v.At.Path)
+			lines = append(lines, fmt.Sprintf("%s:%d", filepath.ToSlash(rel), v.At.Line))
+		}
+		return strings.Join(lines, " ")
+	}
+	const pile = "package ledger\n\ntype Pile struct {\n\tname string\n\trows []int\n}\n\nfunc (p *Pile) Add(n int) { p.rows = append(p.rows, n) }\n"
+
+	t.Run("only the violations the change brought are reported, old ones are not", func(t *testing.T) {
+		if got := rendered(audit.Scope{}); got != "cart/cart.go:11 ledger/fresh.go:8 ledger/ledger.go:14" {
+			t.Errorf("everything: got %q", got)
+		}
+		if got := rendered(audit.Scope{NewOnly: true}); got != "ledger/fresh.go:8 ledger/ledger.go:14" {
+			t.Errorf("new only: got %q, want the old violation of cart left out", got)
+		}
+		if got := rendered(audit.Scope{NewOnly: true, TargetPath: "ledger/fresh.go"}); got != "ledger/fresh.go:8" {
+			t.Errorf("new only, one file: got %q", got)
+		}
+	})
+
+	t.Run("a violation that only moved is old, and the same violation in another declaration is new", func(t *testing.T) {
 		git(t, root, "add", "-A")
 		git(t, root, "commit", "-q", "-m", "more")
-		write(t, root, "ledger/fresh.go", "package ledger\n\ntype Pile struct {\n\tname string\n\trows []int\n}\n\nfunc (p *Pile) Add(n int) { p.rows = append(p.rows, n) }\n\nfunc (p *Pile) Wipe() { clear(p.rows) }\n")
-		write(t, root, "ledger/brand.go", "package ledger\n\nfunc (p *Pile) Drop() { clear(p.rows) }\n")
-		lines := func(only bool) []string {
-			judgment, err := audit.Conduct(audit.Scope{TargetPath: root, ChangedOnly: true, ChangedLines: only})
-			if err != nil {
-				t.Fatalf("unexpected audit error: %v", err)
-			}
-			rendered := make([]string, 0, judgment.ViolationCount())
-			for _, v := range judgment.Violations() {
-				rel, _ := filepath.Rel(root, v.At.Path)
-				rendered = append(rendered, fmt.Sprintf("%s:%d", filepath.ToSlash(rel), v.At.Line))
-			}
-			return rendered
+		moved := strings.Replace(pile, "func (p *Pile) Add", "func (p *Pile) Size() int { return len(p.rows) }\n\nfunc (p *Pile) Add", 1)
+		write(t, root, "ledger/fresh.go", moved)
+		if got := rendered(audit.Scope{NewOnly: true}); got != "" {
+			t.Errorf("code added above an old violation: got %q, want nothing new", got)
 		}
-		if got := strings.Join(lines(false), " "); got != "ledger/brand.go:3 ledger/fresh.go:8 ledger/fresh.go:10" {
-			t.Errorf("whole files: got %q", got)
+		write(t, root, "ledger/fresh.go", moved+"\nfunc (p *Pile) Push(n int) { p.rows = append(p.rows, n) }\n")
+		if got := rendered(audit.Scope{NewOnly: true}); got != "ledger/fresh.go:12" {
+			t.Errorf("another function does the same: got %q, want only the new one", got)
 		}
-		if got := strings.Join(lines(true), " "); got != "ledger/brand.go:3 ledger/fresh.go:10" {
-			t.Errorf("changed lines: got %q, want the new file whole and only the added line of the other", got)
+	})
+
+	t.Run("a violation is found in a file that did not change when its cause is in another", func(t *testing.T) {
+		write(t, root, "ledger/fresh.go", pile+"\nfunc (p *Pile) Tidy() int { return arrange(p.rows) }\n")
+		write(t, root, "ledger/arrange.go", "package ledger\n\nfunc arrange(rows []int) int { return len(rows) }\n")
+		git(t, root, "add", "-A")
+		git(t, root, "commit", "-q", "-m", "tidy")
+		write(t, root, "ledger/arrange.go", "package ledger\n\nfunc arrange(rows []int) int {\n\tclear(rows)\n\treturn 0\n}\n")
+		if got := rendered(audit.Scope{ChangedOnly: true}); got != "" {
+			t.Errorf("changed files only: got %q, want the unchanged caller left unjudged", got)
+		}
+		if got := rendered(audit.Scope{NewOnly: true}); got != "ledger/fresh.go:10" {
+			t.Errorf("new only: got %q, want the caller that now hands its collection to a function that changes it", got)
+		}
+	})
+
+	t.Run("changes are counted from where the branch left another commit", func(t *testing.T) {
+		git(t, root, "add", "-A")
+		git(t, root, "commit", "-q", "-m", "arranged")
+		git(t, root, "branch", "trunk", "HEAD~2")
+		if got := rendered(audit.Scope{NewOnly: true}); got != "" {
+			t.Errorf("since the last commit: got %q, want nothing", got)
+		}
+		if got := rendered(audit.Scope{NewOnly: true, Since: "trunk"}); got != "ledger/fresh.go:10" {
+			t.Errorf("new since trunk: got %q, want what the two commits brought", got)
+		}
+		if got := rendered(audit.Scope{ChangedOnly: true, Since: "trunk"}); got != "ledger/fresh.go:8 ledger/fresh.go:10" {
+			t.Errorf("changed files since trunk: got %q, want the files the two commits changed, whole", got)
+		}
+		_, err := audit.Conduct(audit.Scope{TargetPath: root, NewOnly: true, Since: "no-such-branch"})
+		if err == nil || !strings.Contains(err.Error(), "--diff needs a Git repository and a commit to compare with") {
+			t.Errorf("got error %v, want the audit to refuse an unknown commit", err)
+		}
+	})
+
+	t.Run("when one declaration has one more of the same violation, every one of them is reported", func(t *testing.T) {
+		const label = "package ledger\n\nfunc label(n int) string {\n\tif n > 9 {\n\t\treturn \"big\"\n\t} else {\n\t\treturn \"small\"\n\t}\n}\n"
+		write(t, root, "ledger/label.go", label)
+		git(t, root, "add", "-A")
+		git(t, root, "commit", "-q", "-m", "label")
+		guarded := strings.Replace(label, "\tif n > 9", "\tif n < 0 {\n\t\treturn \"refund\"\n\t} else {\n\t\tn = -n\n\t}\n\tif n > 9", 1)
+		write(t, root, "ledger/label.go", guarded)
+		if got := rendered(audit.Scope{NewOnly: true}); got != "ledger/label.go:6 ledger/label.go:11" {
+			t.Errorf("got %q, want both else, since nothing tells the new one from the old", got)
 		}
 	})
 
