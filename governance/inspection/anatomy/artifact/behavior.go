@@ -15,12 +15,13 @@ type Behavior struct {
 }
 
 // Signature é o que um comportamento declara a quem o chama: o dono que o recebe, se é visível
-// fora do pacote, os parâmetros e o que devolve.
+// fora do pacote, os parâmetros de tipo, os parâmetros e o que devolve.
 type Signature struct {
-	Receiver   Receiver  // Zero quando é uma função isolada
-	IsExported bool      // Visível fora do pacote
-	Inputs     Inputs    // Parâmetros declarados, na ordem
-	Result     Reference // Forma do primeiro valor devolvido; zero quando não devolve nada
+	Receiver   Receiver   // Zero quando é uma função isolada
+	IsExported bool       // Visível fora do pacote
+	Parameters Parameters // Parâmetros de tipo de uma função genérica (func First[T any]); vazio nas demais
+	Inputs     Inputs     // Parâmetros declarados, na ordem
+	Result     Reference  // Forma do primeiro valor devolvido; zero quando não devolve nada
 }
 
 // isFluent informa se o comportamento devolve o próprio tipo do seu dono (Fluent Interface).
@@ -37,6 +38,14 @@ func (s Signature) returnsTraceable() bool {
 // passados à instância, e o Artifact onde ele se resolve.
 func (s Signature) resultIn(passed instance, written *Artifact) (Reference, *Artifact) {
 	return s.Receiver.resolve(passed, s.Result, written)
+}
+
+// resultFor devolve o tipo que uma função genérica devolve a uma chamada, com os parâmetros de
+// tipo trocados pelos tipos passados ou deduzidos dos valores dados na chamada, e o Artifact onde
+// ele se resolve: o da chamada, quando o tipo é um dos passados; o da função, nos demais casos.
+func (s Signature) resultFor(passed Arguments, caller, written *Artifact) (Reference, *Artifact) {
+	called := instance{arguments: passed.boundTo(s.Parameters, s.Inputs), written: caller}
+	return called.resolve(s.Parameters, s.Result, written)
 }
 
 // allInputs percorre os parâmetros na ordem de declaração.
@@ -128,6 +137,14 @@ type Inputs []Input
 // All percorre os parâmetros na ordem de declaração.
 func (i Inputs) All() iter.Seq[Input] {
 	return slices.Values(i)
+}
+
+// typeAt devolve o tipo declarado do parâmetro da posição dada; zero quando não há parâmetro ali.
+func (i Inputs) typeAt(position int) Reference {
+	if position >= len(i) {
+		return Reference{}
+	}
+	return i[position].Type
 }
 
 // AccessorKind diz o que um método de acesso faz com o campo.

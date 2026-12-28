@@ -84,6 +84,104 @@ func TestProject_NatureOf(t *testing.T) {
 	}
 }
 
+func TestProject_ResolvesConversionsAndGenericFunctions(t *testing.T) {
+	cart := artifact.Named("", "Cart")
+	parameter := artifact.Named("", "T")
+	generic := func(name string, result artifact.Reference, parameters artifact.Parameters, inputs ...artifact.Reference) artifact.Behavior {
+		declared := make(artifact.Inputs, 0, len(inputs))
+		for _, input := range inputs {
+			declared = append(declared, artifact.Input{Type: input})
+		}
+		return artifact.Behavior{Name: name, Signature: artifact.Signature{Parameters: parameters, Inputs: declared, Result: result}}
+	}
+	shop := &artifact.Artifact{
+		Package:     "example.com/shop",
+		PackageName: "shop",
+		Contents: artifact.Contents{
+			Imports: []artifact.Import{{Path: "github.com/acme/sorting"}},
+			Types: []artifact.TypeSpec{
+				{Name: "Cart", Definition: artifact.Definition{Underlying: structured, Fields: []artifact.FieldSpec{{Name: "owner"}, {Name: "items", Type: collection}}}},
+				{Name: "byPrice", Definition: artifact.Definition{Underlying: collection}},
+				{Name: "Loader", Definition: artifact.Definition{Underlying: artifact.FunctionOf(cart)}},
+				{Name: "Shop", Definition: artifact.Definition{Underlying: structured, Fields: []artifact.FieldSpec{
+					{Name: "load", Type: artifact.FunctionOf(cart)},
+					{Name: "reload", Type: artifact.Named("", "Loader")},
+					{Name: "loaders", Type: artifact.CollectionOf(artifact.FunctionOf(cart))},
+					{Name: "outside", Type: artifact.Named("loading", "Loader")},
+				}}},
+			},
+			Behaviors: artifact.Behaviors{
+				generic("First", parameter, artifact.Parameters{"T"}, artifact.CollectionOf(parameter)),
+				generic("Same", parameter, artifact.Parameters{"T"}, parameter),
+				generic("Pick", artifact.Named("", "V"), artifact.Parameters{"K", "V"}, artifact.CollectionOf(artifact.Named("", "V")), artifact.Named("", "K")),
+				generic("Wrap", artifact.CollectionOf(parameter), artifact.Parameters{"T"}, parameter),
+			},
+		},
+	}
+	project := artifact.Assemble([]*artifact.Artifact{shop})
+	called := func(name string, arguments artifact.Arguments) artifact.Reference {
+		result := artifact.Result("", name)
+		result.Arguments = arguments
+		return result
+	}
+
+	t.Run("the result of a generic function takes the types passed or inferred", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			ref       artifact.Reference
+			wantShape artifact.Shape
+			wantType  string
+		}{
+			{"written type argument", called("First", artifact.ArgumentsOf(cart)), artifact.ShapeStruct, "Cart"},
+			{"inferred from []T", called("First", artifact.InferredFrom(artifact.CollectionOf(cart))), artifact.ShapeStruct, "Cart"},
+			{"inferred from T", called("Same", artifact.InferredFrom(cart)), artifact.ShapeStruct, "Cart"},
+			{"inferred from the value of map[K]V", called("Pick", artifact.InferredFrom(artifact.CollectionOf(cart))), artifact.ShapeStruct, "Cart"},
+			{"a result written as []T", called("Wrap", artifact.InferredFrom(cart)), artifact.ShapeCollection, ""},
+			{"an argument of another shape infers nothing", called("First", artifact.InferredFrom(cart)), artifact.ShapeOpaque, ""},
+			{"a type that is not named infers nothing", called("Same", artifact.InferredFrom(artifact.CollectionOf(cart))), artifact.ShapeOpaque, ""},
+			{"no argument of known type infers nothing", called("Same", artifact.InferredFrom(artifact.Reference{})), artifact.ShapeOpaque, ""},
+		}
+		for _, tt := range tests {
+			got := project.NatureOf(shop, tt.ref)
+			if got.Shape != tt.wantShape || got.Identity().Name != tt.wantType {
+				t.Errorf("%s: got (%s, %q), want (%s, %q)", tt.name, got.Shape, got.Identity().Name, tt.wantShape, tt.wantType)
+			}
+		}
+	})
+
+	t.Run("a conversion to a type of the Project stands for the value converted", func(t *testing.T) {
+		items := artifact.Access{Root: cart, Path: artifact.Path{"items"}}
+		if located, found := project.Locate(shop, items.Converted(artifact.Named("", "byPrice"))); !found || located.Label() != "Cart.items" {
+			t.Errorf("got (%q, %v), want Cart.items", located.Label(), found)
+		}
+		if _, found := project.Locate(shop, items.Converted(artifact.Named("sorting", "ByName"))); found {
+			t.Error("a conversion to a type outside the Project must stay unresolved")
+		}
+	})
+
+	t.Run("a call of a value of a function type gives what the type returns", func(t *testing.T) {
+		from := artifact.Access{Root: artifact.Named("", "Shop")}
+		tests := []struct {
+			name    string
+			subject artifact.Access
+			found   bool
+		}{
+			{"a field of function type", from.Calling("load").Reaching("items"), true},
+			{"a field of a defined function type", from.Calling("reload").Reaching("items"), true},
+			{"an element of a collection of functions", from.Reaching("loaders").Element().Invoking().Reaching("items"), true},
+			{"a function type held in a variable", artifact.Access{Root: artifact.FunctionOf(cart)}.Invoking().Reaching("items"), true},
+			{"a function type outside the Project", from.Calling("outside").Reaching("items"), false},
+			{"a result that is not a function, called again", from.Reaching("load").Invoking().Invoking().Reaching("items"), false},
+		}
+		for _, tt := range tests {
+			located, found := project.Locate(shop, tt.subject)
+			if found != tt.found || (found && located.Label() != "Cart.items") {
+				t.Errorf("%s: got (%q, %v), want found=%v", tt.name, located.Label(), found, tt.found)
+			}
+		}
+	})
+}
+
 func TestAccess_ReachingDoesNotShareStorage(t *testing.T) {
 	base := artifact.Access{Root: artifact.Named("", "Order"), Path: []string{"cart"}}
 	items := base.Reaching("items")

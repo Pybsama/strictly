@@ -95,7 +95,7 @@ func (d Declaration) adopting(inner Declaration) Declaration {
 type Nature struct {
 	Shape       Shape
 	Declaration Declaration // Tipo declarado por trás da natureza; zero para coleção direta ou tipo de fora do Project
-	holds       Reference   // A coleção ou o iterador como foi escrito, com o tipo do que guarda
+	holds       Reference   // A coleção, o iterador ou o tipo função como foi escrito, com o tipo do que guarda ou devolve
 	written     *Artifact   // Artifact onde esse tipo foi escrito
 	instance    instance    // Tipos passados, quando a natureza é a instância de um tipo genérico
 }
@@ -139,6 +139,12 @@ func (n Nature) element() Reference {
 // leading devolve a Reference do que um iterador entrega à primeira variável de um range.
 func (n Nature) leading() Reference {
 	return n.holds.Leading()
+}
+
+// returned devolve onde se resolve e qual é o tipo do que uma função desta natureza devolve
+// quando é chamada; opaco quando a natureza não é a de um tipo função escrito no código.
+func (n Nature) returned() (*Artifact, Reference) {
+	return n.written, n.holds.Returned()
 }
 
 // Identity devolve a identidade do tipo declarado por trás da natureza; zero quando não há.
@@ -292,9 +298,10 @@ type deed struct {
 	traffic   Traffic
 }
 
-// handles devolve as manipulações que a função aplica ao parâmetro da posição dada.
-func (d deed) handles(position int) []HandlingKind {
-	return d.traffic.handles(position)
+// handles devolve as manipulações que a função aplica ao parâmetro da posição dada, sem as feitas
+// depois de uma conversão que não é aceita.
+func (d deed) handles(position int, accepted func(Reference) bool) []HandlingKind {
+	return d.traffic.handles(position, accepted)
 }
 
 // passesOn percorre os repasses que a função faz do parâmetro da posição dada.
@@ -310,6 +317,13 @@ func (d deed) returnsTraceable() bool {
 // returning devolve o tipo que a função devolve, como foi escrito, e o Artifact onde ele se resolve.
 func (d deed) returning() (*Artifact, Reference) {
 	return d.written, d.signature.Result
+}
+
+// resultFor devolve o tipo que a função devolve a uma chamada escrita no Artifact dado, com os
+// parâmetros de tipo trocados pelos tipos passados ou deduzidos, e o Artifact onde ele se resolve.
+func (d deed) resultFor(passed Arguments, caller *Artifact) (*Artifact, Reference) {
+	result, written := d.signature.resultFor(passed, caller, d.written)
+	return written, result
 }
 
 // resultIn devolve o tipo que a função devolve a uma instância de um tipo genérico, com os
@@ -494,10 +508,48 @@ func (p *Project) locate(within *Artifact, subject Access, depth int) (Possessio
 	if !subject.IsSubject() || depth >= resolutionDepth {
 		return Possession{}, false
 	}
+	if subject.IsConverted() {
+		return p.convertedFrom(within, subject, depth)
+	}
 	if len(subject.Path) == 0 {
 		return p.standalone(within, subject.Root, depth)
 	}
 	return p.follow(p.NatureOf(within, subject.Root), subject.Path, depth)
+}
+
+// convertedFrom localiza o valor convertido de uma conversão para um tipo do Project. Como a
+// sintaxe é a mesma, T(x) é a chamada de uma função quando o pacote declara uma função T: aí se
+// localiza o que ela devolve. Uma conversão para um tipo de fora do Project não se localiza.
+func (p *Project) convertedFrom(within *Artifact, subject Access, depth int) (Possession, bool) {
+	if p.callsFunction(within, subject.Via) {
+		return p.locate(within, subject.asCall(), depth+1)
+	}
+	if !p.converts(within, subject.Via) {
+		return Possession{}, false
+	}
+	return p.locate(within, subject.unconverted(), depth+1)
+}
+
+// callsFunction informa se o nome escrito em um Artifact é o de uma função de pacote do Project.
+func (p *Project) callsFunction(within *Artifact, named Reference) bool {
+	pkg, known := p.packageBehind(within, named.Qualifier)
+	_, found := p.repertoire.deedOf(routine{Owner: Identity{Package: pkg}, Name: named.Name})
+	return known && found
+}
+
+// converts informa se T(x), escrito em um Artifact, é uma conversão para um tipo declarado no Project.
+func (p *Project) converts(within *Artifact, target Reference) bool {
+	_, declared := p.declared(within, target)
+	return declared && !p.callsFunction(within, target)
+}
+
+// accepting devolve o filtro das manipulações e repasses feitos depois de uma conversão, na
+// função escrita no Artifact dado: os feitos sem conversão, e os feitos depois de uma conversão
+// para um tipo do Project.
+func (p *Project) accepting(within *Artifact) func(Reference) bool {
+	return func(via Reference) bool {
+		return !via.IsNamed() || p.converts(within, via)
+	}
 }
 
 // standalone localiza a posse de um Access sem caminho: a própria variável de pacote,
@@ -572,7 +624,7 @@ func (p *Project) Relays(within *Artifact, handover Handover) []Relay {
 // relaysOf reúne o que uma função faz com um parâmetro e o que fazem as funções às quais ela o repassa.
 func (p *Project) relaysOf(called routine, position, depth int) []Relay {
 	known, _ := p.repertoire.deedOf(called)
-	kinds := known.handles(position)
+	kinds := known.handles(position, p.accepting(known.written))
 	relays := make([]Relay, 0, len(kinds))
 	for _, kind := range kinds {
 		relays = append(relays, Relay{Kind: kind, Performer: called.Owner})
@@ -586,10 +638,11 @@ func (p *Project) relaysOf(called routine, position, depth int) []Relay {
 	return relays
 }
 
-// forwarded segue um parâmetro repassado até a função que o recebe.
+// forwarded segue um parâmetro repassado até a função que o recebe. Um parâmetro convertido
+// antes de repassado só é seguido quando a conversão é para um tipo do Project.
 func (p *Project) forwarded(written *Artifact, forward Forward, depth int) []Relay {
 	next, found := p.routineBehind(written, forward.Through)
-	if !found {
+	if !found || !p.accepting(written)(forward.Via) {
 		return nil
 	}
 	return p.relaysOf(next, forward.To, depth+1)
@@ -719,14 +772,37 @@ func (p *Project) heldBy(holder Nature, held Reference) (Nature, bool) {
 }
 
 // resultOf devolve a natureza do que um método devolve: o do próprio tipo, o promovido por um
-// tipo embutido ou o declarado por uma interface.
+// tipo embutido ou o declarado por uma interface. Sem método com esse nome, é a chamada de um
+// valor de tipo função: o próprio valor (sem nome) ou um campo dele (s.load()).
 func (p *Project) resultOf(holder Nature, method string) (Nature, bool) {
 	called, found := p.methodOf(holder, method)
+	if !found {
+		return p.invoked(holder, method)
+	}
 	returned, _ := p.repertoire.deedOf(called)
-	if !found || !returned.returnsTraceable() {
+	if !returned.returnsTraceable() {
 		return Nature{}, false
 	}
 	return p.NatureOf(holder.typeOfResult(returned)), true
+}
+
+// invoked devolve a natureza do que devolve a chamada de um valor de tipo função: o próprio
+// valor, quando não há nome, ou o campo com esse nome. O tipo função escrito no código diz o que
+// a chamada devolve, seja qual for a função guardada ali.
+func (p *Project) invoked(holder Nature, field string) (Nature, bool) {
+	function, found := p.functionIn(holder, field)
+	written, result := function.returned()
+	return p.NatureOf(written, result), found && result.IsTraceable()
+}
+
+// functionIn devolve a natureza do valor chamado: o próprio valor, quando não há nome, ou o
+// campo com esse nome.
+func (p *Project) functionIn(holder Nature, field string) (Nature, bool) {
+	if field == "" {
+		return holder, true
+	}
+	reached, found := p.possessionOf(holder, field)
+	return reached.Nature, found
 }
 
 func (p *Project) possessionOf(holder Nature, fieldName string) (Possession, bool) {
@@ -774,7 +850,7 @@ func (p *Project) promotedField(owner Declaration, embedded FieldSpec, name stri
 }
 
 func (p *Project) natureOf(within *Artifact, ref Reference, depth int) Nature {
-	if ref.Holds() {
+	if ref.Holds() || ref.Shape == ShapeFunction {
 		return Nature{Shape: ref.Shape, holds: ref, written: within}
 	}
 	if ref.Shape == ShapeResult {
@@ -791,7 +867,8 @@ func (p *Project) natureOf(within *Artifact, ref Reference, depth int) Nature {
 	return nature.instantiated(ref, within)
 }
 
-// natureOfResult resolve o que uma função de pacote devolve. Quando não há função com esse nome,
+// natureOfResult resolve o que uma função de pacote devolve, com os parâmetros de tipo de uma
+// função genérica trocados pelos tipos passados ou deduzidos. Quando não há função com esse nome,
 // a chamada é lida como conversão para o tipo de mesmo nome (ex: Cart(x)).
 func (p *Project) natureOfResult(within *Artifact, ref Reference, depth int) Nature {
 	if within == nil || depth >= resolutionDepth {
@@ -802,7 +879,7 @@ func (p *Project) natureOfResult(within *Artifact, ref Reference, depth int) Nat
 	if !found {
 		return p.natureOf(within, Named(ref.Qualifier, ref.Name), depth+1)
 	}
-	written, result := returned.returning()
+	written, result := returned.resultFor(ref.Arguments, within)
 	return p.natureOf(written, result, depth+1)
 }
 

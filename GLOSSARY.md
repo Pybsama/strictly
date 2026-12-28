@@ -113,7 +113,7 @@ The one type allowed to perform a **Handling** on a given **Collection** field.
 _Avoid_: Owner (the owner of the field may not be its Home)
 
 **Handover**:
-A **Behavior** passing a **Collection** field as an argument to another Behavior, which makes that Behavior responsible for every **Handling** it applies to it.
+A **Behavior** passing a **Collection** field as an argument to another Behavior, or calling a method on the field converted to another type of the project, which makes that Behavior responsible for every **Handling** it applies to it.
 _Avoid_: Delegation (which is asking the Collection's own type to act), pass-through
 
 **Toolkit**:
@@ -121,7 +121,7 @@ The functions of a language's standard library known to walk or change a **Colle
 _Avoid_: Helpers, utilities, stdlib table
 
 **Yield**:
-A **Behavior** returning a **Collection** field or a package-level Collection as it is, so that whoever handles the result handles the Collection itself.
+A **Behavior** returning a **Collection** field or a package-level Collection as it is, or converted to another type of the project, so that whoever handles the result handles the Collection itself.
 _Avoid_: Getter (a getter may return a copy), exposure
 
 **Traffic**:

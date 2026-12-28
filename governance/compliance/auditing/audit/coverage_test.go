@@ -807,6 +807,490 @@ func (o *Order) Reset() int {
 	)
 }
 
+func TestConduct_CollectionsBehindConversionsToTypesOfTheProject(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+import (
+	"sort"
+
+	"github.com/acme/sorting"
+)
+
+type Item struct{ Price int }
+
+type byPrice []Item
+
+func (b byPrice) Len() int           { return len(b) }
+func (b byPrice) Less(i, j int) bool { return b[i].Price < b[j].Price }
+func (b byPrice) Swap(i, j int)      { b[i], b[j] = b[j], b[i] }
+
+type Cart struct {
+	owner string
+	items []Item
+}
+
+var shared = &Cart{}
+
+func (c *Cart) Sort() {
+	sort.Sort(byPrice(c.items))
+}
+
+func (c *Cart) Exchange() int {
+	byPrice(c.items).Swap(0, 1)
+	return byPrice(c.items).Len()
+}
+
+func (c *Cart) Aliased() {
+	items := c.items
+	sort.Stable(sort.Reverse(byPrice(items)))
+}
+
+func sortByPrice(items []Item) { sort.Sort(byPrice(items)) }
+
+func swapFirst(items []Item) { byPrice(items).Swap(0, 1) }
+
+func measure(items []Item) int { return byPrice(items).Len() }
+
+func (c *Cart) Delegate() int {
+	sortByPrice(c.items)
+	swapFirst(c.items)
+	return measure(c.items)
+}
+
+func pick(_ []Item) []Item { return shared.items }
+
+func (c *Cart) Outside() {
+	sort.Sort(sorting.ByName(c.items))
+	for range pick(c.items) {
+	}
+}
+
+type Items []Item
+
+func (i Items) Sort() { sort.Sort(byPrice(i)) }
+
+type Shelf struct{ goods Items }
+
+func (s *Shelf) Order() { s.goods.Sort() }
+
+type Basket struct{ items []Item }
+
+func (b *Basket) Sort() { sort.Sort(byPrice(b.items)) }
+`,
+	})
+	assertViolations(t, guided(t, root, "app", collections.Axiom),
+		"app/app.go:25 collection 'Cart.items' is mutated in 'Sort' outside a First-Class Collection",
+		"app/app.go:29 collection 'Cart.items' is mutated in 'Exchange' through 'Swap' outside a First-Class Collection",
+		"app/app.go:35 collection 'Cart.items' is mutated in 'Aliased' outside a First-Class Collection",
+		"app/app.go:45 collection 'Cart.items' is mutated in 'Delegate' through 'sortByPrice' outside a First-Class Collection",
+		"app/app.go:46 collection 'Cart.items' is mutated in 'Delegate' through 'swapFirst' outside a First-Class Collection",
+		"app/app.go:54 collection 'Cart.items' is iterated in 'Outside' outside a First-Class Collection",
+	)
+}
+
+func TestConduct_CollectionsBehindMethodAndFunctionValues(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+import "net/http/cookiejar"
+
+type Item struct{ Price int }
+
+type Cart struct {
+	owner string
+	items []Item
+}
+
+type Repo struct{ name string }
+
+func (r *Repo) Load() *Cart { return &Cart{} }
+
+func (r *Repo) Fill(items []Item) { clear(items) }
+
+func buildCart() *Cart { return &Cart{} }
+
+func Method(r *Repo) {
+	load := r.Load
+	load().items = append(load().items, Item{})
+	cart := load()
+	cart.items = append(cart.items, Item{})
+}
+
+func Function(c *Cart, r *Repo) {
+	build := buildCart
+	for range build().items {
+	}
+	var again = build
+	clear(again().items)
+	fill := r.Fill
+	fill(c.items)
+}
+
+func Typed(load func() *Cart) {
+	clear(load().items)
+}
+
+func External(jar *cookiejar.Jar) {
+	cookies := jar.Cookies
+	for range cookies(nil) {
+	}
+}
+`,
+	})
+	assertViolations(t, guided(t, root, "app", collections.Axiom),
+		"app/app.go:22 collection 'Cart.items' is mutated in 'Method'",
+		"app/app.go:24 collection 'Cart.items' is mutated in 'Method'",
+		"app/app.go:29 collection 'Cart.items' is iterated in 'Function'",
+		"app/app.go:32 collection 'Cart.items' is mutated in 'Function'",
+		"app/app.go:34 collection 'Cart.items' is mutated in 'Function' through 'Fill'",
+		"app/app.go:38 collection 'Cart.items' is mutated in 'Typed'",
+	)
+}
+
+func TestConduct_CollectionsBehindConversionsHeldOrReturned(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+import (
+	"sort"
+
+	"github.com/acme/sorting"
+)
+
+type Item struct{ Price int }
+
+type byPrice []Item
+
+func (b byPrice) Len() int           { return len(b) }
+func (b byPrice) Less(i, j int) bool { return b[i].Price < b[j].Price }
+func (b byPrice) Swap(i, j int)      { b[i], b[j] = b[j], b[i] }
+
+type Cart struct {
+	owner string
+	items []Item
+}
+
+func (c *Cart) Held() {
+	sorted := byPrice(c.items)
+	sort.Sort(sorted)
+	sorted.Swap(0, 1)
+	for range sorted {
+	}
+	sorted[0] = Item{}
+}
+
+func (c *Cart) ReadOnly() int {
+	sorted := byPrice(c.items)
+	first := sorted[0]
+	return sorted.Len() + first.Price + len(sorted)
+}
+
+func (c *Cart) Reassigned() {
+	sorted := byPrice(c.items)
+	sorted = byPrice{}
+	sort.Sort(sorted)
+}
+
+func (c *Cart) ByPrice() byPrice { return byPrice(c.items) }
+
+func (c *Cart) Returned() int {
+	sort.Sort(c.ByPrice())
+	return c.ByPrice().Len()
+}
+
+func Caller(c *Cart) {
+	sort.Stable(c.ByPrice())
+}
+
+func sortAll(items []Item) {
+	sorted := byPrice(items)
+	sort.Sort(sorted)
+}
+
+func (c *Cart) Delegate() { sortAll(c.items) }
+
+func (c *Cart) ByName() sorting.ByName { return sorting.ByName(c.items) }
+
+func (c *Cart) Outside() {
+	named := sorting.ByName(c.items)
+	sort.Sort(named)
+	sort.Sort(c.ByName())
+}
+`,
+	})
+	assertViolations(t, guided(t, root, "app", collections.Axiom),
+		"app/app.go:24 collection 'Cart.items' is mutated in 'Held' outside a First-Class Collection",
+		"app/app.go:25 collection 'Cart.items' is mutated in 'Held' through 'Swap' outside a First-Class Collection",
+		"app/app.go:26 collection 'Cart.items' is iterated in 'Held' outside a First-Class Collection",
+		"app/app.go:28 collection 'Cart.items' is mutated in 'Held' outside a First-Class Collection",
+		"app/app.go:46 collection 'Cart.items' is mutated in 'Returned' outside a First-Class Collection",
+		"app/app.go:51 collection 'Cart.items' is mutated in 'Caller' outside a First-Class Collection",
+		"app/app.go:59 collection 'Cart.items' is mutated in 'Delegate' through 'sortAll' outside a First-Class Collection",
+	)
+}
+
+func TestConduct_CollectionsBehindDeclaredFunctionTypes(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+import "github.com/acme/loading"
+
+type Item struct{ Price int }
+
+type Cart struct {
+	owner string
+	items []Item
+}
+
+type Repo struct{ name string }
+
+func makeLoader(r *Repo) func() *Cart { return func() *Cart { return &Cart{} } }
+
+type Loader func() *Cart
+
+type Shop struct {
+	load   func() *Cart
+	reload Loader
+	apply  func([]Item)
+}
+
+func Indexed(loaders map[string]func() *Cart, all []func() *Cart) {
+	load := loaders["db"]
+	load().items = append(load().items, Item{})
+	clear(loaders["db"]().items)
+	for _, each := range all {
+		for range each().items {
+		}
+	}
+}
+
+func Returned(r *Repo, again Loader) {
+	load := makeLoader(r)
+	clear(load().items)
+	clear(makeLoader(r)().items)
+	clear(again().items)
+}
+
+func Fields(s *Shop) {
+	s.load().items = append(s.load().items, Item{})
+	clear(s.reload().items)
+}
+
+func Handed(c *Cart, s *Shop, handlers map[string]func([]Item) *Cart, kind string) {
+	apply := handlers[kind]
+	apply(c.items)
+	handlers[kind](c.items)
+	s.apply(c.items)
+}
+
+func External(loaders map[string]loading.Loader, one loading.Loader, s *loading.Shop) {
+	clear(loaders["db"]().Items)
+	clear(one().Items)
+	clear(s.Load().Items)
+}
+`,
+	})
+	assertViolations(t, guided(t, root, "app", collections.Axiom),
+		"app/app.go:26 collection 'Cart.items' is mutated in 'Indexed' outside a First-Class Collection",
+		"app/app.go:27 collection 'Cart.items' is mutated in 'Indexed' outside a First-Class Collection",
+		"app/app.go:29 collection 'Cart.items' is iterated in 'Indexed' outside a First-Class Collection",
+		"app/app.go:36 collection 'Cart.items' is mutated in 'Returned' outside a First-Class Collection",
+		"app/app.go:37 collection 'Cart.items' is mutated in 'Returned' outside a First-Class Collection",
+		"app/app.go:38 collection 'Cart.items' is mutated in 'Returned' outside a First-Class Collection",
+		"app/app.go:42 collection 'Cart.items' is mutated in 'Fields' outside a First-Class Collection",
+		"app/app.go:43 collection 'Cart.items' is mutated in 'Fields' outside a First-Class Collection",
+	)
+}
+
+func TestConduct_CollectionsBehindGenericFunctions(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"kit/kit.go": `package kit
+
+func First[T any](xs []T) T { return xs[0] }
+
+func Pick[K comparable, V any](m map[K]V, k K) V { return m[k] }
+
+func Same[T any](x T) T { return x }
+
+func Deref[T any](p *T) T { return *p }
+
+func Wrap[T any](x T) []T { return []T{x} }
+
+func Map[T, U any](xs []T, f func(T) U) []U { return nil }
+`,
+		"app/app.go": `package app
+
+import "example.com/shop/kit"
+
+type Line struct{ Price int }
+
+type Order struct {
+	id    string
+	lines []Line
+}
+
+type Cart struct {
+	owner  string
+	orders []Order
+}
+
+type Box[T any] struct{ items []T }
+
+func NewBox[T any]() *Box[T] { return &Box[T]{} }
+
+func Explicit(carts []Cart) {
+	clear(kit.First[Cart](carts).orders)
+	for _, o := range kit.Map[Cart, Order](carts, nil) {
+		clear(o.lines)
+	}
+	clear(NewBox[Order]().items)
+}
+
+func Inferred(carts []Cart, byName map[string]Cart, cart Cart, one *Cart) {
+	clear(kit.First(carts).orders)
+	clear(kit.Pick(byName, "a").orders)
+	clear(kit.Same(cart).orders)
+	clear(kit.Deref(one).orders)
+	for _, each := range kit.Wrap(cart) {
+		clear(each.orders)
+	}
+	local := []Cart{}
+	clear(kit.First(local).orders)
+}
+
+type Shelf struct{ carts []Cart }
+
+func NotInferred(s *Shelf, cart Cart, toOrder func(Cart) Order) {
+	clear(kit.First(s.carts).orders)
+	clear(kit.Same([]Cart{cart})[0].orders)
+	for _, o := range kit.Map(s.carts, toOrder) {
+		clear(o.lines)
+	}
+	clear(kit.Map[Cart](s.carts, toOrder)[0].lines)
+}
+`,
+	})
+	assertViolations(t, guided(t, root, "app", collections.Axiom),
+		"app/app.go:22 collection 'Cart.orders' is mutated in 'Explicit'",
+		"app/app.go:24 collection 'Order.lines' is mutated in 'Explicit'",
+		"app/app.go:26 collection 'Box.items' is mutated in 'Explicit' outside its dedicated type 'Box'",
+		"app/app.go:30 collection 'Cart.orders' is mutated in 'Inferred'",
+		"app/app.go:31 collection 'Cart.orders' is mutated in 'Inferred'",
+		"app/app.go:32 collection 'Cart.orders' is mutated in 'Inferred'",
+		"app/app.go:33 collection 'Cart.orders' is mutated in 'Inferred'",
+		"app/app.go:35 collection 'Cart.orders' is mutated in 'Inferred'",
+		"app/app.go:38 collection 'Cart.orders' is mutated in 'Inferred'",
+	)
+}
+
+func TestConduct_AConstructorBuildsTheCollectionThroughItsHome(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+type Item struct{ price int }
+
+type Items struct{ list []Item }
+
+func (i *Items) Add(item Item) { i.list = append(i.list, item) }
+
+func NewItems(prices ...int) *Items {
+	built := &Items{}
+	for _, p := range prices {
+		built.list = append(built.list, Item{price: p})
+	}
+	return built
+}
+
+func BuildItems(prices ...int) *Items {
+	built := &Items{}
+	for _, p := range prices {
+		built.Add(Item{price: p})
+	}
+	return built
+}
+
+func WrapItems(list []Item) *Items { return &Items{list: list} }
+`,
+	})
+	assertViolations(t, guided(t, root, "app", collections.Axiom),
+		"app/app.go:12 collection 'Items.list' is mutated in 'NewItems' outside its dedicated type 'Items'",
+	)
+}
+
+func TestConduct_PackageVariablesAreJudgedWhateverTheirElements(t *testing.T) {
+	root := project(t, map[string]string{
+		"go.mod": goMod,
+		"app/app.go": `package app
+
+var hooks []func()
+
+var rows [][]byte
+
+var built = make([]func() error, 0)
+
+var raw []byte
+
+var letters []rune
+
+var text [4]byte
+
+type registry []func()
+
+func (r *registry) add(f func()) { *r = append(*r, f) }
+
+var handlers registry
+
+func Hooks(f func()) {
+	hooks = append(hooks, f)
+	for _, hook := range hooks {
+		hook()
+	}
+}
+
+func Rows(row []byte) {
+	rows = append(rows, row)
+	built = append(built, nil)
+}
+
+func Text(b byte, r rune) {
+	raw = append(raw, b)
+	letters = append(letters, r)
+	text[0] = b
+}
+
+func Registered(f func()) { handlers.add(f) }
+
+type hookList = []func()
+
+func loadHooks() []func() { return nil }
+
+var aliased hookList
+
+var loaded = loadHooks()
+
+func Elsewhere(f func()) {
+	aliased = append(aliased, f)
+	loaded = append(loaded, f)
+}
+`,
+	})
+	assertViolations(t, guided(t, root, "app", collections.Axiom),
+		"app/app.go:22 collection 'hooks' is mutated in 'Hooks' outside a First-Class Collection",
+		"app/app.go:23 collection 'hooks' is iterated in 'Hooks' outside a First-Class Collection",
+		"app/app.go:29 collection 'rows' is mutated in 'Rows' outside a First-Class Collection",
+		"app/app.go:30 collection 'built' is mutated in 'Rows' outside a First-Class Collection",
+		"app/app.go:50 collection 'aliased' is mutated in 'Elsewhere' outside a First-Class Collection",
+		"app/app.go:51 collection 'loaded' is mutated in 'Elsewhere' outside a First-Class Collection",
+	)
+}
+
 const calisthenicsSource = `package shop
 
 type Email string

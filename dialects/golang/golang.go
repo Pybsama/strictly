@@ -322,7 +322,7 @@ func referenceOf(expr ast.Expr) artifact.Reference {
 
 // iteratorReference recognizes an iterator written by hand, without the names of package iter:
 // func(yield func(T) bool) delivers T, and func(yield func(K, V) bool) delivers pairs of V.
-// Any other function type is opaque.
+// Any other function type is known by the first value it returns.
 func iteratorReference(signature *ast.FuncType) artifact.Reference {
 	delivered := deliveredBy(signature)
 	switch len(delivered) {
@@ -331,7 +331,7 @@ func iteratorReference(signature *ast.FuncType) artifact.Reference {
 	case 2:
 		return artifact.PairsOf(referenceOf(delivered[1]))
 	}
-	return artifact.Reference{Shape: artifact.ShapeOpaque}
+	return artifact.FunctionOf(firstResult(signature))
 }
 
 // deliveredBy lists the types an iterator function hands to its yield function, one per value;
@@ -500,6 +500,7 @@ func extractBehavior(
 func signatureOf(fset *token.FileSet, path string, function *ast.FuncDecl) artifact.Signature {
 	signature := artifact.Signature{
 		IsExported: function.Name.IsExported(),
+		Parameters: namesOf(function.Type.TypeParams),
 		Inputs:     inputsOf(fset, path, function.Type.Params),
 		Result:     firstResult(function.Type),
 	}

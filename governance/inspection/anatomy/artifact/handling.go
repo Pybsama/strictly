@@ -22,28 +22,103 @@ const (
 type Access struct {
 	Root Reference
 	Path Path
+	Via  Reference // Tipo para o qual o valor é convertido (byPrice(c.items)); zero quando não há conversão
+}
+
+// Converted devolve o Access do valor convertido para o tipo nomeado (ex: byPrice(c.items)). Como
+// a sintaxe é a mesma de uma chamada, o Project decide se o nome é de um tipo ou de uma função.
+func (a Access) Converted(target Reference) Access {
+	a.Via = target
+	return a
+}
+
+// IsTraceable informa se o Access parte de algo que leva a um tipo declarado.
+func (a Access) IsTraceable() bool {
+	return a.Root.IsTraceable()
+}
+
+// asCall devolve o Access do que T(x) devolve quando T é o nome de uma função, e não de um tipo.
+func (a Access) asCall() Access {
+	return Access{Root: Result(a.Via.Qualifier, a.Via.Name)}
+}
+
+// IsConverted informa se o Access é o de um valor convertido para outro tipo.
+func (a Access) IsConverted() bool {
+	return a.Via.IsNamed()
+}
+
+// unconverted devolve o Access do valor antes da conversão.
+func (a Access) unconverted() Access {
+	a.Via = Reference{}
+	return a
+}
+
+// Passing devolve o Access do resultado de uma função chamada com valores dos tipos dados,
+// quando a chamada não escreve os tipos passados: deles o Project deduz os parâmetros de tipo de
+// uma função genérica. Qualquer outro Access volta como veio.
+func (a Access) Passing(given ...Reference) Access {
+	if len(a.Path) > 0 || a.Root.Shape != ShapeResult || a.Root.isInstance() {
+		return a
+	}
+	a.Root.Arguments = InferredFrom(given...)
+	return a
 }
 
 // Reaching devolve um novo Access um campo mais fundo, sem alterar o original.
 func (a Access) Reaching(field string) Access {
-	return Access{Root: a.Root, Path: a.Path.Through(field)}
+	return a.onward().stepping(field)
 }
 
 // Element devolve o Access de um elemento da coleção apontada por este.
 func (a Access) Element() Access {
+	return a.onward().element()
+}
+
+func (a Access) element() Access {
 	if len(a.Path) == 0 && a.Root.Holds() {
 		return Access{Root: a.Root.Element()}
 	}
-	return Access{Root: a.Root, Path: a.Path.Through(elementStep)}
+	return a.stepping(elementStep)
 }
 
 // Leading devolve o Access do que a primeira variável de um range recebe: o elemento,
 // quando se percorre um iterador de um valor por vez; nada rastreável, em qualquer outro caso.
 func (a Access) Leading() Access {
+	return a.onward().leading()
+}
+
+func (a Access) leading() Access {
 	if len(a.Path) == 0 && a.Root.Holds() {
 		return Access{Root: a.Root.Leading()}
 	}
-	return Access{Root: a.Root, Path: a.Path.Through(leadingStep)}
+	return a.stepping(leadingStep)
+}
+
+// Invoking devolve o Access do que o valor apontado devolve quando é chamado: o valor é uma
+// função, de um tipo função escrito no código (load(), loaders["db"](), makeLoader(r)()).
+func (a Access) Invoking() Access {
+	return a.onward().invoking()
+}
+
+func (a Access) invoking() Access {
+	if len(a.Path) == 0 && a.Root.Shape == ShapeFunction {
+		return Access{Root: a.Root.Returned()}
+	}
+	return a.stepping(callSuffix)
+}
+
+// onward devolve o Access de onde partem os passos seguintes: depois de uma conversão
+// (byPrice(c.items).Swap), o valor é do tipo convertido, lido como o resultado de T(x).
+func (a Access) onward() Access {
+	if a.IsConverted() {
+		return a.asCall()
+	}
+	return a
+}
+
+// stepping devolve um novo Access um passo mais fundo, sem alterar o original.
+func (a Access) stepping(step string) Access {
+	return Access{Root: a.Root, Path: a.Path.Through(step)}
 }
 
 // IsSubject informa se o Access pode ser o alvo de uma manipulação de coleção: um campo,
@@ -67,7 +142,7 @@ func (a Access) Steps() iter.Seq[string] {
 
 // Calling devolve o Access do resultado de um método chamado no valor apontado por este.
 func (a Access) Calling(method string) Access {
-	return Access{Root: a.Root, Path: a.Path.Through(method + callSuffix)}
+	return a.onward().stepping(method + callSuffix)
 }
 
 // beforeCall separa o Access de uma chamada de método em quem a recebe e o nome do método.
@@ -83,7 +158,7 @@ func (a Access) ReachesField() bool {
 
 // Matches informa se dois Access apontam para o mesmo campo.
 func (a Access) Matches(other Access) bool {
-	return a.Root == other.Root && a.Path.Equals(other.Path)
+	return a.Root == other.Root && a.Via == other.Via && a.Path.Equals(other.Path)
 }
 
 // Passos de um Path que não são nomes de campo. Nenhum deles é um identificador válido.
@@ -164,21 +239,29 @@ func (r ranking) outranks(first, second HandlingKind) bool {
 	return slices.Index(r, first) < slices.Index(r, second)
 }
 
+// ReceiverPosition é a posição do receiver de um método entre os seus parâmetros: um valor
+// convertido a quem o método é chamado (byPrice(c.items).Swap(0, 1)) é entregue nessa posição.
+const ReceiverPosition = -1
+
 // Intake é uma manipulação que um Behavior aplica ao próprio parâmetro, e não a um campo
 // (ex: func sortItems(items []Item) { sort.Slice(items, ...) } muta o parâmetro 0).
 type Intake struct {
-	Position int // Posição do parâmetro, sem contar o receiver
+	Position int // Posição do parâmetro, sem contar o receiver; ReceiverPosition para o receiver
 	Kind     HandlingKind
+	Via      Reference // Tipo para o qual o parâmetro foi convertido antes (sort.Sort(byPrice(items))); zero quando não há
 }
 
 // Intakes são as manipulações que um Behavior aplica aos seus parâmetros.
 type Intakes []Intake
 
 // At devolve as naturezas de manipulação aplicadas ao parâmetro da posição dada, sem repetição
-// e da mais forte para a mais fraca.
-func (i Intakes) At(position int) []HandlingKind {
+// e da mais forte para a mais fraca. Uma manipulação feita depois de uma conversão só conta
+// quando a conversão é aceita.
+func (i Intakes) At(position int, accepted func(Reference) bool) []HandlingKind {
 	return strength.among(func(kind HandlingKind) bool {
-		return slices.Contains(i, Intake{Position: position, Kind: kind})
+		return slices.ContainsFunc(i, func(intake Intake) bool {
+			return intake.Position == position && intake.Kind == kind && accepted(intake.Via)
+		})
 	})
 }
 
@@ -191,9 +274,10 @@ func (k HandlingKind) StrongerThan(other HandlingKind) bool {
 // Forward é um parâmetro que um Behavior repassa como argumento a outra função
 // (ex: func relay(items []Item) { order(items) } repassa o parâmetro 0 à posição 0 de order).
 type Forward struct {
-	Position int    // Posição do parâmetro repassado, sem contar o receiver
-	Through  Access // A chamada que o recebe, como o Access do seu resultado
-	To       int    // Posição do argumento na chamada
+	Position int       // Posição do parâmetro repassado, sem contar o receiver; ReceiverPosition para o receiver
+	Through  Access    // A chamada que o recebe, como o Access do seu resultado
+	To       int       // Posição do argumento na chamada; ReceiverPosition quando é o valor a quem o método é chamado
+	Via      Reference // Tipo para o qual o parâmetro foi convertido antes de repassado; zero quando não há
 }
 
 // Forwards são os parâmetros que um Behavior repassa a outras funções.
@@ -211,7 +295,7 @@ func (f Forwards) From(position int) iter.Seq[Forward] {
 type Handover struct {
 	Subject  Access // O campo entregue
 	Through  Access // A chamada que o recebe, como o Access do seu resultado
-	Position int    // Posição do argumento na chamada
+	Position int    // Posição do argumento na chamada; ReceiverPosition quando é o valor a quem o método é chamado
 	At       Location
 }
 
@@ -256,9 +340,10 @@ func (t Traffic) allHandovers() iter.Seq[Handover] {
 	return t.Handovers.All()
 }
 
-// handles devolve as manipulações que o comportamento aplica ao parâmetro da posição dada.
-func (t Traffic) handles(position int) []HandlingKind {
-	return t.Intakes.At(position)
+// handles devolve as manipulações que o comportamento aplica ao parâmetro da posição dada, sem
+// as feitas depois de uma conversão que não é aceita.
+func (t Traffic) handles(position int, accepted func(Reference) bool) []HandlingKind {
+	return t.Intakes.At(position, accepted)
 }
 
 // passesOn percorre os repasses que o comportamento faz do parâmetro da posição dada.

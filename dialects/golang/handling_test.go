@@ -390,14 +390,22 @@ func exchangesOf(t *testing.T, behavior, body string) (intakes, handovers []stri
 	}
 	seen := findBehavior(t, art, behavior)
 	for _, intake := range seen.Traffic.Intakes {
-		intakes = append(intakes, fmt.Sprintf("%s #%d", intake.Kind, intake.Position))
+		intakes = append(intakes, fmt.Sprintf("%s #%d%s", intake.Kind, intake.Position, convertedTo(intake.Via)))
 	}
 	for _, h := range seen.Traffic.Handovers {
-		handovers = append(handovers, fmt.Sprintf("%s.%s => %s.%s @%d",
-			rootOf(h.Subject), strings.Join(h.Subject.Path, "."),
+		handovers = append(handovers, fmt.Sprintf("%s.%s%s => %s.%s @%d",
+			rootOf(h.Subject), strings.Join(h.Subject.Path, "."), convertedTo(h.Subject.Via),
 			rootOf(h.Through), strings.Join(h.Through.Path, "."), h.Position))
 	}
 	return intakes, handovers
+}
+
+// convertedTo renders the type a value is converted to; nothing when it is not converted.
+func convertedTo(via artifact.Reference) string {
+	if via.Name == "" {
+		return ""
+	}
+	return " as " + via.Name
 }
 
 func TestInspect_RecordsWhatIsDoneToParameters(t *testing.T) {
@@ -462,6 +470,11 @@ func TestInspect_RecordsWhatIsDoneToParameters(t *testing.T) {
 			body: `func F(items []Item) { items = nil; clear(items) }`,
 			want: nil,
 		},
+		{
+			name: "the receiver has a position of its own, and a converted parameter counts on condition",
+			body: `func (b byPrice) F(items []Item) { clear(b); sort.Sort(byPrice(items)) }`,
+			want: []string{"MUTATION #-1", "MUTATION #0 as byPrice"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -507,6 +520,29 @@ func TestInspect_RecordsFieldsHandedOver(t *testing.T) {
 			},
 		},
 		{
+			name: "a converted field stands for the field, also as the receiver of a method",
+			body: `func (c *Cart) F() {
+				order(byPrice(c.items))
+				byPrice(c.items).Swap(0, 1)
+			}`,
+			want: []string{
+				"Cart.items as byPrice => order(). @0",
+				"Cart.items => byPrice(). @0",
+				"Cart.items as byPrice => byPrice().Swap() @-1",
+				"Cart.items => byPrice(). @0",
+			},
+		},
+		{
+			name: "a variable given a method or a function is called like it",
+			body: `func (c *Cart) F(r Repo) {
+				save := r.Save
+				save(c.items)
+				build := order
+				build(c.prices)
+			}`,
+			want: []string{"Cart.items => Repo.Save() @0", "Cart.prices => order(). @0"},
+		},
+		{
 			name: "builtins, calls through variables and non-field arguments hand nothing over",
 			body: `func (c *Cart) F(run func([]Item), local []Item) {
 				_ = len(c.items)
@@ -524,6 +560,61 @@ func TestInspect_RecordsFieldsHandedOver(t *testing.T) {
 				t.Errorf("got  %v\nwant %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestInspect_RecordsTheTypesOfACallToAGenericFunction(t *testing.T) {
+	art, err := golang.Inspect("shop.go", []byte(cartPreamble+`
+func F(carts []Cart, handlers map[string]func([]Cart) Cart, kind string, s *Shelf) {
+	clear(First[Cart](carts).items)
+	clear(shop.First(carts).items)
+	clear(First(s.carts).items)
+	clear(handlers[kind](carts).items)
+}`))
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	cart := artifact.Named("", "Cart")
+	want := []artifact.Arguments{
+		artifact.ArgumentsOf(cart),
+		artifact.InferredFrom(artifact.CollectionOf(cart)),
+		{},
+	}
+	handlings := findBehavior(t, art, "F").Traffic.Handlings
+	if len(handlings) != len(want)+1 {
+		t.Fatalf("got %d handlings, want %d: %+v", len(handlings), len(want)+1, handlings)
+	}
+	for i, handling := range handlings[:len(want)] {
+		if root := handling.Subject.Root; root.Shape != artifact.ShapeResult || root.Name != "First" || root.Arguments != want[i] {
+			t.Errorf("handling %d: got root %+v, want First() with %+v", i, root, want[i])
+		}
+	}
+	if root := handlings[len(want)].Subject.Root; root != cart {
+		t.Errorf("an index on a variable is not a generic function, but an element of function type: got root %+v, want %+v", root, cart)
+	}
+}
+
+func TestInspect_ResolvesCallsThroughDeclaredFunctionTypes(t *testing.T) {
+	art, err := golang.Inspect("shop.go", []byte(cartPreamble+`
+func F(loaders map[string]func() *Cart, s *Shop, r *Repo) {
+	load := loaders["db"]
+	clear(load().items)
+	clear(loaders["db"]().items)
+	clear(s.load().items)
+	clear(makeLoader(r)().items)
+}`))
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	want := []string{"Cart.items", "Cart.items", "Shop.load().items", "makeLoader().().items"}
+	handlings := findBehavior(t, art, "F").Traffic.Handlings
+	if len(handlings) != len(want) {
+		t.Fatalf("got %d handlings, want %d: %+v", len(handlings), len(want), handlings)
+	}
+	for i, handling := range handlings {
+		if got := rootOf(handling.Subject) + "." + strings.Join(handling.Subject.Path, "."); got != want[i] {
+			t.Errorf("handling %d: got %s, want %s", i, got, want[i])
+		}
 	}
 }
 
@@ -554,6 +645,9 @@ var (
 	shared   = &Cart{}
 	loaded   = depot.Load()
 	limit    int
+	hooks    []func()
+	rows     = make([][]byte, 0)
+	raw      []byte
 )
 
 func (c *Cart) Items() []Item { return c.items }
@@ -626,7 +720,7 @@ func touch() {
 		for _, v := range art.Contents.Variables {
 			declared = append(declared, fmt.Sprintf("%s:%s:%s", v.Name, v.Type.Shape, v.Type.Name))
 		}
-		want := "[registry:COLLECTION:Item shared:NAMED:Cart loaded:RESULT:Load limit:NAMED:int]"
+		want := "[registry:COLLECTION:Item shared:NAMED:Cart loaded:RESULT:Load limit:NAMED:int hooks:COLLECTION: rows:COLLECTION: raw:OPAQUE:]"
 		if fmt.Sprint(declared) != want {
 			t.Errorf("got  %v\nwant %s", declared, want)
 		}
