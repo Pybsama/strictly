@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/diurnel/strictly/governance/compliance/auditing/audit"
+	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 )
 
 // git runs a Git command in the repository of a test and fails the test when it cannot.
@@ -40,7 +41,7 @@ func TestConduct_JudgesOnlyWhatChangedSinceTheLastCommit(t *testing.T) {
 	git(t, root, "init", "-q")
 	git(t, root, "add", "-A")
 	git(t, root, "commit", "-q", "-m", "start")
-	changed := func(target string) ([]string, int) {
+	changed := func(target string) ([]string, verdict.Verdict) {
 		judgment, err := audit.Conduct(audit.Scope{TargetPath: filepath.Join(root, target), ChangedOnly: true})
 		if err != nil {
 			t.Fatalf("unexpected audit error: %v", err)
@@ -50,12 +51,12 @@ func TestConduct_JudgesOnlyWhatChangedSinceTheLastCommit(t *testing.T) {
 			rel, _ := filepath.Rel(root, v.At.Path)
 			rendered = append(rendered, filepath.ToSlash(rel))
 		}
-		return rendered, judgment.InspectedCount()
+		return rendered, judgment
 	}
 
 	t.Run("nothing changed is an approval of nothing", func(t *testing.T) {
-		if found, inspected := changed(""); len(found) != 0 || inspected != 0 {
-			t.Errorf("got %v across %d files, want nothing judged", found, inspected)
+		if found, judgment := changed(""); len(found) != 0 || !inspects(judgment, 0) {
+			t.Errorf("got %v and %q, want nothing judged", found, judgment.Summary(0))
 		}
 	})
 
@@ -66,15 +67,15 @@ func TestConduct_JudgesOnlyWhatChangedSinceTheLastCommit(t *testing.T) {
 	git(t, root, "add", "ledger/ledger.go")
 
 	t.Run("staged and untracked files are judged, untouched and vendored ones are not", func(t *testing.T) {
-		found, inspected := changed("")
-		if strings.Join(found, " ") != "ledger/fresh.go ledger/ledger.go" || inspected != 2 {
-			t.Errorf("got %v across %d files, want the two changed files of the project", found, inspected)
+		found, judgment := changed("")
+		if strings.Join(found, " ") != "ledger/fresh.go ledger/ledger.go" || !inspects(judgment, 2) {
+			t.Errorf("got %v and %q, want the two changed files of the project", found, judgment.Summary(0))
 		}
 	})
 
 	t.Run("a target narrows the changed files", func(t *testing.T) {
-		if found, inspected := changed("cart"); len(found) != 0 || inspected != 0 {
-			t.Errorf("cart: got %v across %d files, want nothing", found, inspected)
+		if found, judgment := changed("cart"); len(found) != 0 || !inspects(judgment, 0) {
+			t.Errorf("cart: got %v and %q, want nothing", found, judgment.Summary(0))
 		}
 		if found, _ := changed("ledger/fresh.go"); strings.Join(found, " ") != "ledger/fresh.go" {
 			t.Errorf("one file: got %v, want only that file", found)

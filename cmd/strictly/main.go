@@ -55,17 +55,17 @@ func main() {
 }
 
 // run executes one command and returns its exit code.
-func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
+func run(arguments []string, stdout, stderr io.Writer) int {
+	if len(arguments) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return exitError
 	}
 
-	switch args[0] {
+	switch arguments[0] {
 	case "check":
-		return runCheck(args[1:], stdout, stderr)
+		return runCheck(arguments[1:], stdout, stderr)
 	case "explain":
-		return runExplain(args[1:], stdout, stderr)
+		return runExplain(arguments[1:], stdout, stderr)
 	case "axioms":
 		return runListAxioms(stdout)
 	}
@@ -127,7 +127,7 @@ func (d *diffMode) IsBoolFlag() bool {
 }
 
 // parseCheck reads the arguments of `check`. Flags may come before or after the path.
-func parseCheck(args []string) (request, error) {
+func parseCheck(arguments []string) (request, error) {
 	flags := flag.NewFlagSet("check", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	axioms := flags.String("axioms", "", "Comma-separated list of axioms to add to the configured ones, or all")
@@ -139,7 +139,7 @@ func parseCheck(args []string) (request, error) {
 
 	since := flags.String("since", "", "With --diff, the commit to count the changes from")
 
-	paths, err := positionals(flags, args)
+	paths, err := positionals(flags, arguments)
 	if err != nil {
 		return request{}, err
 	}
@@ -154,8 +154,8 @@ func parseCheck(args []string) (request, error) {
 
 // positionals parses the flags and returns the arguments that are not flags. The flag package
 // stops at the first of them, so parsing resumes after each one.
-func positionals(flags *flag.FlagSet, args []string) ([]string, error) {
-	if err := flags.Parse(args); err != nil {
+func positionals(flags *flag.FlagSet, arguments []string) ([]string, error) {
+	if err := flags.Parse(arguments); err != nil {
 		return nil, err
 	}
 	if flags.NArg() == 0 {
@@ -173,8 +173,8 @@ func targetAmong(paths []string) string {
 	return paths[0]
 }
 
-func runCheck(args []string, stdout, stderr io.Writer) int {
-	asked, err := parseCheck(args)
+func runCheck(arguments []string, stdout, stderr io.Writer) int {
+	asked, err := parseCheck(arguments)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(stdout, usage)
 		return exitApproved
@@ -213,13 +213,13 @@ func exitCodeOf(judgment verdict.Verdict) int {
 	return exitApproved
 }
 
-func runExplain(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
+func runExplain(arguments []string, stdout, stderr io.Writer) int {
+	if len(arguments) == 0 {
 		fmt.Fprintln(stderr, "usage: strictly explain <axiom-id>")
 		return exitError
 	}
 
-	doc, err := catalog.Explain(args[0])
+	doc, err := catalog.Explain(arguments[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "explain error: %v\n", err)
 		return exitRejected
@@ -235,12 +235,12 @@ func runListAxioms(stdout io.Writer) int {
 	return exitApproved
 }
 
-func render(v verdict.Verdict, format string, elapsed time.Duration, stdout, stderr io.Writer) {
+func render(judgment verdict.Verdict, format string, elapsed time.Duration, stdout, stderr io.Writer) {
 	if format == formatAgent {
-		renderForAgent(v, stdout)
+		renderForAgent(judgment, stdout)
 		return
 	}
-	renderForHuman(v, elapsed.Round(time.Microsecond), stdout, stderr)
+	renderForHuman(judgment, elapsed.Round(time.Microsecond), stdout, stderr)
 }
 
 // incompleteAxiom labels, in the agent format, a file that could not be inspected.
@@ -248,41 +248,23 @@ func render(v verdict.Verdict, format string, elapsed time.Duration, stdout, std
 const incompleteAxiom = "audit/incomplete"
 
 // renderForAgent prints the ultra-compact output: ~15 tokens per line to preserve LLM context window.
-func renderForAgent(v verdict.Verdict, stdout io.Writer) {
-	for viol := range v.AllViolations() {
+func renderForAgent(judgment verdict.Verdict, stdout io.Writer) {
+	for viol := range judgment.AllViolations() {
 		fmt.Fprintf(stdout, "%s:%d|%s|%s\n", viol.At.Path, viol.At.Line, viol.Axiom, viol.Guidance)
 	}
-	for omitted := range v.AllOmissions() {
+	for omitted := range judgment.AllOmissions() {
 		fmt.Fprintf(stdout, "%s:1|%s|not inspected: %s\n", omitted.Path, incompleteAxiom, omitted.Reason)
 	}
 }
 
-func renderForHuman(v verdict.Verdict, elapsed time.Duration, stdout, stderr io.Writer) {
-	for viol := range v.AllViolations() {
+func renderForHuman(judgment verdict.Verdict, elapsed time.Duration, stdout, stderr io.Writer) {
+	for viol := range judgment.AllViolations() {
 		fmt.Fprintf(stdout, "[%s] %s:%d:%d — %s\n", viol.Axiom, viol.At.Path, viol.At.Line, viol.At.Column, viol.Guidance)
 	}
-	for omitted := range v.AllOmissions() {
+	for omitted := range judgment.AllOmissions() {
 		fmt.Fprintf(stderr, "warning: %s was not inspected: %s\n", omitted.Path, omitted.Reason)
 	}
-	fmt.Fprintln(stdout, summaryOf(v, elapsed))
-}
-
-func summaryOf(v verdict.Verdict, elapsed time.Duration) string {
-	if v.IsApproved() {
-		return fmt.Sprintf("APPROVED: %d artifacts inspected in %s with 0 violations.", v.InspectedCount(), elapsed)
-	}
-	if v.IsRejected() {
-		return fmt.Sprintf("\nREJECTED: %d violation(s) across %d artifact(s) in %s.%s",
-			v.ViolationCount(), v.InspectedCount(), elapsed, omittedNote(v))
-	}
-	return fmt.Sprintf("INCOMPLETE: 0 violations across %d artifact(s) in %s.%s", v.InspectedCount(), elapsed, omittedNote(v))
-}
-
-func omittedNote(v verdict.Verdict) string {
-	if v.IsComplete() {
-		return ""
-	}
-	return fmt.Sprintf(" %d file(s) could not be inspected.", v.OmissionCount())
+	fmt.Fprintln(stdout, judgment.Summary(elapsed))
 }
 
 func parseAxiomFilter(raw string) []string {

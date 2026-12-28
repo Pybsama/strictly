@@ -13,9 +13,9 @@ import (
 )
 
 // Inspect translates a Go source file into a language-agnostic artifact.Artifact.
-func Inspect(path string, src []byte) (*artifact.Artifact, error) {
+func Inspect(path string, source []byte) (*artifact.Artifact, error) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, src, 0)
+	file, err := parser.ParseFile(fset, path, source, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +33,7 @@ func Inspect(path string, src []byte) (*artifact.Artifact, error) {
 	return &artifact.Artifact{
 		Path:        path,
 		Dialect:     "go",
-		Generated:   isGenerated(src[:fset.Position(file.Package).Offset]),
+		Generated:   isGenerated(source[:fset.Position(file.Package).Offset]),
 		Test:        IsTest(filepath.Base(path)),
 		PackageName: file.Name.Name,
 		Imports:     extractImports(file),
@@ -196,17 +196,17 @@ func extractTypes(fset *token.FileSet, path string, gen *ast.GenDecl) artifact.T
 	return specs
 }
 
-func extractType(fset *token.FileSet, path string, ts *ast.TypeSpec) artifact.TypeSpec {
-	start := fset.Position(ts.Pos())
-	end := fset.Position(ts.End())
+func extractType(fset *token.FileSet, path string, spec *ast.TypeSpec) artifact.TypeSpec {
+	start := fset.Position(spec.Pos())
+	end := fset.Position(spec.End())
 	return artifact.TypeSpec{
-		Name:       ts.Name.Name,
-		Underlying: referenceOf(ts.Type),
-		IsAlias:    ts.Assign != token.NoPos,
-		IsExported: ts.Name.IsExported(),
-		Parameters: namesOf(ts.TypeParams),
-		Fields:     extractFields(fset, path, ts.Type),
-		Methods:    extractMethods(ts.Type),
+		Name:       spec.Name.Name,
+		Underlying: referenceOf(spec.Type),
+		IsAlias:    spec.Assign != token.NoPos,
+		IsExported: spec.Name.IsExported(),
+		Parameters: namesOf(spec.TypeParams),
+		Fields:     extractFields(fset, path, spec.Type),
+		Methods:    extractMethods(spec.Type),
 		LineCount:  end.Line - start.Line + 1,
 		At:         artifact.Location{Path: path, Line: start.Line, Column: start.Column},
 	}
@@ -261,25 +261,25 @@ func extractFields(fset *token.FileSet, path string, expr ast.Expr) artifact.Fie
 
 // fieldsDeclaredBy expands one struct field declaration (a, b T) into one FieldSpec per name.
 // An embedded field has no name of its own and is known by its type name.
-func fieldsDeclaredBy(fset *token.FileSet, path string, f *ast.Field) []artifact.FieldSpec {
-	typeName, isPrim := classifyFieldType(f.Type)
-	ref := referenceOf(f.Type)
+func fieldsDeclaredBy(fset *token.FileSet, path string, field *ast.Field) []artifact.FieldSpec {
+	typeName, isPrim := classifyFieldType(field.Type)
+	ref := referenceOf(field.Type)
 	spec := artifact.FieldSpec{
 		TypeName:     typeName,
 		Type:         ref,
 		IsPrimitive:  isPrim,
-		Primitive:    primitiveNamed(f.Type),
+		Primitive:    primitiveNamed(field.Type),
 		IsCollection: ref.Shape == artifact.ShapeCollection,
 	}
-	if len(f.Names) == 0 {
-		pos := fset.Position(f.Pos())
+	if len(field.Names) == 0 {
+		pos := fset.Position(field.Pos())
 		spec.Name = ref.Name
 		spec.IsEmbedded = true
 		spec.At = artifact.Location{Path: path, Line: pos.Line, Column: pos.Column}
 		return []artifact.FieldSpec{spec}
 	}
-	fields := make([]artifact.FieldSpec, 0, len(f.Names))
-	for _, name := range f.Names {
+	fields := make([]artifact.FieldSpec, 0, len(field.Names))
+	for _, name := range field.Names {
 		pos := fset.Position(name.Pos())
 		spec.Name = name.Name
 		spec.IsExported = name.IsExported()
@@ -397,19 +397,19 @@ func isIterator(generic ast.Expr, name string) bool {
 	return ok && pkg.Name == "iter"
 }
 
-func sequenceReference(t *ast.ArrayType) artifact.Reference {
-	if elem, ok := t.Elt.(*ast.Ident); ok && (elem.Name == "byte" || elem.Name == "rune") {
+func sequenceReference(array *ast.ArrayType) artifact.Reference {
+	if elem, ok := array.Elt.(*ast.Ident); ok && (elem.Name == "byte" || elem.Name == "rune") {
 		return artifact.Reference{Shape: artifact.ShapeOpaque}
 	}
-	return artifact.CollectionOf(referenceOf(t.Elt))
+	return artifact.CollectionOf(referenceOf(array.Elt))
 }
 
-func qualifiedReference(t *ast.SelectorExpr) artifact.Reference {
-	pkg, ok := t.X.(*ast.Ident)
+func qualifiedReference(selector *ast.SelectorExpr) artifact.Reference {
+	pkg, ok := selector.X.(*ast.Ident)
 	if !ok {
 		return artifact.Reference{Shape: artifact.ShapeOpaque}
 	}
-	return artifact.Named(pkg.Name, t.Sel.Name)
+	return artifact.Named(pkg.Name, selector.Sel.Name)
 }
 
 func classifyFieldType(expr ast.Expr) (typeName string, isPrimitive bool) {
@@ -453,15 +453,17 @@ func inputsOf(fset *token.FileSet, path string, list *ast.FieldList) artifact.In
 // inputsDeclaredBy expands one parameter declaration (a, b T) into one Input per name.
 func inputsDeclaredBy(fset *token.FileSet, path string, declared *ast.Field) artifact.Inputs {
 	primitive := primitiveNamed(declared.Type)
+	declaredType := referenceOf(declared.Type)
 	if len(declared.Names) == 0 {
 		at := fset.Position(declared.Pos())
-		return artifact.Inputs{{Primitive: primitive, At: artifact.Location{Path: path, Line: at.Line, Column: at.Column}}}
+		return artifact.Inputs{{Type: declaredType, Primitive: primitive, At: artifact.Location{Path: path, Line: at.Line, Column: at.Column}}}
 	}
 	inputs := make(artifact.Inputs, 0, len(declared.Names))
 	for _, name := range declared.Names {
 		at := fset.Position(name.Pos())
 		inputs = append(inputs, artifact.Input{
 			Name:      name.Name,
+			Type:      declaredType,
 			Primitive: primitive,
 			At:        artifact.Location{Path: path, Line: at.Line, Column: at.Column},
 		})
@@ -481,29 +483,29 @@ func isGoPrimitive(name string) bool {
 	}
 }
 
-func extractBehavior(fset *token.FileSet, path string, fn *ast.FuncDecl) artifact.Behavior {
-	start, end := fset.Position(fn.Pos()), fset.Position(fn.End())
+func extractBehavior(fset *token.FileSet, path string, function *ast.FuncDecl) artifact.Behavior {
+	start, end := fset.Position(function.Pos()), fset.Position(function.End())
 	b := artifact.Behavior{
-		Name:       fn.Name.Name,
-		IsExported: fn.Name.IsExported(),
-		Inputs:     inputsOf(fset, path, fn.Type.Params),
-		Accessor:   accessorOf(fn),
+		Name:       function.Name.Name,
+		IsExported: function.Name.IsExported(),
+		Inputs:     inputsOf(fset, path, function.Type.Params),
+		Accessor:   accessorOf(function),
 		LineCount:  end.Line - start.Line + 1,
 		At:         artifact.Location{Path: path, Line: start.Line, Column: start.Column},
 	}
 
-	if fn.Recv != nil && len(fn.Recv.List) > 0 {
-		b.OwnerAlias, b.OwnerType = receiverOf(fn.Recv.List[0])
-		b.OwnerParameters = receiverParameters(fn.Recv.List[0].Type)
+	if function.Recv != nil && len(function.Recv.List) > 0 {
+		b.OwnerAlias, b.OwnerType = receiverOf(function.Recv.List[0])
+		b.OwnerParameters = receiverParameters(function.Recv.List[0].Type)
 	}
 
-	if fn.Type != nil && fn.Type.Results != nil && len(fn.Type.Results.List) > 0 {
-		b.ReturnType = unwrapTypeName(fn.Type.Results.List[0].Type)
-		b.Result = referenceOf(fn.Type.Results.List[0].Type)
+	if function.Type != nil && function.Type.Results != nil && len(function.Type.Results.List) > 0 {
+		b.ReturnType = unwrapTypeName(function.Type.Results.List[0].Type)
+		b.Result = referenceOf(function.Type.Results.List[0].Type)
 	}
 
-	if fn.Body != nil {
-		b.Blocks = blocksIn(fset, path, fn.Body)
+	if function.Body != nil {
+		b.Blocks = blocksIn(fset, path, function.Body)
 	}
 
 	return b

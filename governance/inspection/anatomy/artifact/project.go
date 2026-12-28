@@ -69,8 +69,8 @@ func (d Declaration) name() string {
 	return d.Identity.Name
 }
 
-// pkg devolve o pacote que declara o tipo.
-func (d Declaration) pkg() string {
+// importPath devolve a identidade (o caminho de importação) do pacote que declara o tipo.
+func (d Declaration) importPath() string {
 	return d.Identity.Package
 }
 
@@ -148,7 +148,7 @@ func (n Nature) Identity() Identity {
 
 // home devolve o pacote que declara o tipo por trás da natureza.
 func (n Nature) home() string {
-	return n.Declaration.pkg()
+	return n.Declaration.importPath()
 }
 
 // sameAs informa se as duas naturezas são o mesmo tipo declarado no Project.
@@ -244,8 +244,8 @@ func (d declarations) record(source *Artifact, spec TypeSpec) {
 
 type packageNames map[string]string
 
-func (n packageNames) holds(pkg string) bool {
-	_, known := n[pkg]
+func (n packageNames) holds(importPath string) bool {
+	_, known := n[importPath]
 	return known
 }
 
@@ -267,9 +267,9 @@ func (f fluency) record(source *Artifact) {
 }
 
 // within devolve uma cópia dos métodos fluentes de um pacote.
-func (f fluency) within(pkg string) map[string]bool {
-	known := make(map[string]bool, len(f[pkg]))
-	maps.Copy(known, f[pkg])
+func (f fluency) within(importPath string) map[string]bool {
+	known := make(map[string]bool, len(f[importPath]))
+	maps.Copy(known, f[importPath])
 	return known
 }
 

@@ -33,7 +33,7 @@ func (s Scope) judgeChange(terms *charter.Charter) (verdict.Verdict, error) {
 		return verdict.Verdict{}, err
 	}
 	brought := before.missingFrom(differing.dir, now.Violations())
-	return verdict.Issue(now.InspectedCount(), brought, now.Omissions()), nil
+	return now.Retaining(brought), nil
 }
 
 // known counts the Violations of the audit of an earlier commit, each by the file it is in

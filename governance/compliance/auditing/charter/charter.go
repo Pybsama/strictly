@@ -155,11 +155,6 @@ func (c *Charter) Enables(axiom string) bool {
 	return !c.disabled[axiom]
 }
 
-// CollectionLevel returns the configured level of first-class-collections; empty means default.
-func (c *Charter) CollectionLevel() string {
-	return c.level
-}
-
 // DedicatedTypes returns a copy of the structs with auxiliary fields declared as First-Class Collections.
 func (c *Charter) DedicatedTypes() []artifact.Identity {
 	return c.dedicated.copy()
@@ -170,9 +165,31 @@ func (c *Charter) Custody() (collections.Custody, error) {
 	return c.dedicated.custody(c.level)
 }
 
-// JudgesTests reports whether the project asked for its test files to be audited too.
-func (c *Charter) JudgesTests() bool {
-	return c.tests
+// Kind is what a file is to an audit, as the Dialect that reads it tells.
+type Kind int
+
+const (
+	// Unread is a file no Dialect reads.
+	Unread Kind = iota
+	// Source is code of the project.
+	Source
+	// Test is a test of the project.
+	Test
+)
+
+// Admits reports whether the audit reads a file of this kind: source always, tests when the
+// project asked for its test files to be audited too.
+func (c *Charter) Admits(file Kind) bool {
+	return file == Source || c.tests && file == Test
+}
+
+// Sought says what the audit looks for in a target, so the reader of an audit that found
+// nothing can tell a wrong path from a path that holds only what was left out.
+func (c *Charter) Sought() string {
+	if c.tests {
+		return "no Go file found"
+	}
+	return "no Go file found (test files are left out unless `tests: true` is set in " + FileName + ")"
 }
 
 // Discover reads the Charter that governs an audit target. Without a file, the defaults apply.

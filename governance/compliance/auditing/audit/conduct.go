@@ -59,7 +59,7 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 // judge audits what the Scope names under the terms of a Charter.
 func (s Scope) judge(terms *charter.Charter) (verdict.Verdict, error) {
 	scope := s
-	covered := coverage{tests: terms.JudgesTests()}
+	covered := coverage{terms: terms}
 	files, err := scope.files(covered)
 	if err != nil {
 		return verdict.Verdict{}, err
@@ -108,15 +108,25 @@ func absolute(path string) string {
 	return resolved
 }
 
-// coverage is which files of the project an audit reads: its Go source, and its tests when the
-// Charter asks for them.
+// coverage is which files of the project an audit reads, as the Charter of the audit admits them.
 type coverage struct {
-	tests bool
+	terms *charter.Charter
 }
 
 // admits reports whether a file name is one the audit reads.
 func (c coverage) admits(name string) bool {
-	return golang.IsSource(name) || c.tests && golang.IsTest(name)
+	return c.terms.Admits(kindOf(name))
+}
+
+// kindOf tells what a file is to the audit by its name.
+func kindOf(name string) charter.Kind {
+	if golang.IsSource(name) {
+		return charter.Source
+	}
+	if golang.IsTest(name) {
+		return charter.Test
+	}
+	return charter.Unread
 }
 
 // discover lists the files to judge under root. A target that holds none is an error: an audit
@@ -127,18 +137,9 @@ func (c coverage) discover(root string) ([]string, error) {
 		return nil, err
 	}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("nothing to inspect in %s: %s", root, c.wanted())
+		return nil, fmt.Errorf("nothing to inspect in %s: %s", root, c.terms.Sought())
 	}
 	return files, nil
-}
-
-// wanted says what the audit looked for, so the reader can tell a wrong path from a path that
-// holds only what was left out.
-func (c coverage) wanted() string {
-	if c.tests {
-		return "no Go file found"
-	}
-	return "no Go file found (test files are left out unless `tests: true` is set in " + charter.FileName + ")"
 }
 
 // walk lists the admitted files under root. Like the Go tool, it leaves out directories that
@@ -230,11 +231,11 @@ func (s Scope) enforcing(terms *charter.Charter) func(string) bool {
 	}
 }
 
-func byLocation(a, b verdict.Violation) int {
+func byLocation(first, second verdict.Violation) int {
 	return cmp.Or(
-		cmp.Compare(a.At.Path, b.At.Path),
-		cmp.Compare(a.At.Line, b.At.Line),
-		cmp.Compare(a.At.Column, b.At.Column),
-		cmp.Compare(a.Axiom, b.Axiom),
+		cmp.Compare(first.At.Path, second.At.Path),
+		cmp.Compare(first.At.Line, second.At.Line),
+		cmp.Compare(first.At.Column, second.At.Column),
+		cmp.Compare(first.Axiom, second.Axiom),
 	)
 }

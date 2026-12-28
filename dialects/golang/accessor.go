@@ -11,26 +11,26 @@ import (
 // accessorOf recognizes a method whose whole body returns one field of its receiver
 // (`return c.owner`) or stores one parameter in it (`c.owner = owner`). Anything else, a function
 // without a receiver or a receiver without a name is no accessor.
-func accessorOf(fn *ast.FuncDecl) artifact.Accessor {
-	receiver := receiverName(fn)
-	if receiver == "" || fn.Body == nil || len(fn.Body.List) != 1 {
+func accessorOf(function *ast.FuncDecl) artifact.Accessor {
+	receiver := receiverName(function)
+	if receiver == "" || function.Body == nil || len(function.Body.List) != 1 {
 		return artifact.Accessor{}
 	}
-	switch only := fn.Body.List[0].(type) {
+	switch only := function.Body.List[0].(type) {
 	case *ast.ReturnStmt:
-		return getterOf(receiver, fn.Type, only)
+		return getterOf(receiver, function.Type, only)
 	case *ast.AssignStmt:
-		return setterOf(receiver, fn.Type, only)
+		return setterOf(receiver, function.Type, only)
 	}
 	return artifact.Accessor{}
 }
 
 // receiverName is the name a method gives its receiver; empty for a function or an unnamed receiver.
-func receiverName(fn *ast.FuncDecl) string {
-	if fn.Recv == nil || len(fn.Recv.List) != 1 || len(fn.Recv.List[0].Names) != 1 {
+func receiverName(function *ast.FuncDecl) string {
+	if function.Recv == nil || len(function.Recv.List) != 1 || len(function.Recv.List[0].Names) != 1 {
 		return ""
 	}
-	return fn.Recv.List[0].Names[0].Name
+	return function.Recv.List[0].Names[0].Name
 }
 
 // getterOf reads `return c.field` in a method that takes nothing.

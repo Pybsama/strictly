@@ -209,17 +209,17 @@ type observed struct {
 }
 
 // observe reports every collection-style operation of a function.
-func (s scope) observe(fset *token.FileSet, path string, fn *ast.FuncDecl) observed {
-	if fn.Body == nil {
+func (s scope) observe(fset *token.FileSet, path string, function *ast.FuncDecl) observed {
+	if function.Body == nil {
 		return observed{}
 	}
-	return s.witnessing(fset, path, fn, fn.Body)
+	return s.witnessing(fset, path, function, function.Body)
 }
 
 // witnessing reports every collection-style operation written under the nodes. The function
 // that declares them gives its receiver, parameters and results; the initializer of a
 // package-level variable has none.
-func (s scope) witnessing(fset *token.FileSet, path string, fn *ast.FuncDecl, nodes ...ast.Node) observed {
+func (s scope) witnessing(fset *token.FileSet, path string, function *ast.FuncDecl, nodes ...ast.Node) observed {
 	w := &witness{
 		fset: fset, path: path,
 		known:    scopes{s.globals.clone(), frame{}},
@@ -227,7 +227,7 @@ func (s scope) witnessing(fset *token.FileSet, path string, fn *ast.FuncDecl, no
 		toolkits: s.toolkits,
 		origins:  origins{},
 	}
-	w.admitSignature(fn)
+	w.admitSignature(function)
 	for _, node := range nodes {
 		ast.Inspect(node, w.visit)
 	}
@@ -242,13 +242,13 @@ func (s scope) witnessing(fset *token.FileSet, path string, fn *ast.FuncDecl, no
 }
 
 // admitSignature declares what a function declaration brings into scope.
-func (w *witness) admitSignature(fn *ast.FuncDecl) {
-	if fn == nil {
+func (w *witness) admitSignature(function *ast.FuncDecl) {
+	if function == nil {
 		return
 	}
-	w.admitFields(fn.Recv)
-	w.admitParameters(fn.Type.Params)
-	w.admitFields(fn.Type.Results)
+	w.admitFields(function.Recv)
+	w.admitParameters(function.Type.Params)
+	w.admitFields(function.Type.Results)
 }
 
 // witness walks one function body in source order, following simple aliases,
@@ -582,12 +582,12 @@ func (w *witness) named(name *ast.Ident) (artifact.Access, bool) {
 }
 
 // addressed resolves &x to x, and <-ch to what the channel delivers.
-func (w *witness) addressed(e *ast.UnaryExpr) (artifact.Access, bool) {
-	if e.Op == token.AND {
-		return w.access(e.X)
+func (w *witness) addressed(unary *ast.UnaryExpr) (artifact.Access, bool) {
+	if unary.Op == token.AND {
+		return w.access(unary.X)
 	}
-	if e.Op == token.ARROW {
-		return w.received(e.X)
+	if unary.Op == token.ARROW {
+		return w.received(unary.X)
 	}
 	return artifact.Access{}, false
 }
@@ -602,20 +602,20 @@ func (w *witness) received(channel ast.Expr) (artifact.Access, bool) {
 }
 
 // asserted resolves v.(T) to a value of type T; the type switch form v.(type) names no type.
-func asserted(e *ast.TypeAssertExpr) (artifact.Access, bool) {
-	if e.Type == nil {
+func asserted(assertion *ast.TypeAssertExpr) (artifact.Access, bool) {
+	if assertion.Type == nil {
 		return artifact.Access{}, false
 	}
-	asserted := referenceOf(e.Type)
+	asserted := referenceOf(assertion.Type)
 	return artifact.Access{Root: asserted}, asserted.IsTraceable()
 }
 
-func (w *witness) selected(e *ast.SelectorExpr) (artifact.Access, bool) {
-	if base, known := w.access(e.X); known {
-		return base.Reaching(e.Sel.Name), true
+func (w *witness) selected(selector *ast.SelectorExpr) (artifact.Access, bool) {
+	if base, known := w.access(selector.X); known {
+		return base.Reaching(selector.Sel.Name), true
 	}
-	if pkg, ok := e.X.(*ast.Ident); ok && w.imports(pkg.Name) {
-		return artifact.Access{Root: artifact.Variable(pkg.Name, e.Sel.Name)}, true
+	if pkg, ok := selector.X.(*ast.Ident); ok && w.imports(pkg.Name) {
+		return artifact.Access{Root: artifact.Variable(pkg.Name, selector.Sel.Name)}, true
 	}
 	return artifact.Access{}, false
 }
@@ -627,8 +627,8 @@ func (w *witness) imports(name string) bool {
 }
 
 // indexed resolves f[i] to an element of f.
-func (w *witness) indexed(e *ast.IndexExpr) (artifact.Access, bool) {
-	base, known := w.access(e.X)
+func (w *witness) indexed(index *ast.IndexExpr) (artifact.Access, bool) {
+	base, known := w.access(index.X)
 	if !known {
 		return artifact.Access{}, false
 	}

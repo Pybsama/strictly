@@ -888,6 +888,30 @@ func TestConduct_OptInCalisthenicsRules(t *testing.T) {
 	})
 }
 
+func TestConduct_NoAbbreviationsAcceptsTheNamesGoGivesSomeTypes(t *testing.T) {
+	root := project(t, map[string]string{"go.mod": goMod, "web/web.go": `package web
+
+import (
+	"io"
+	"net/http"
+	tst "testing"
+)
+
+func Serve(w http.ResponseWriter, r *http.Request) {}
+
+func Copy(w io.Writer, r io.Reader) {}
+
+func Check(t *tst.T, b *tst.B) {}
+
+func Mixed(r io.Writer, w *http.Request, t string) {}
+`})
+	assertViolations(t, guided(t, root, "web", "calisthenics/no-abbreviations"),
+		"web/web.go:15 parameter 'r' is too short to say what it holds",
+		"web/web.go:15 parameter 'w' is too short to say what it holds",
+		"web/web.go:15 parameter 't' is too short to say what it holds",
+	)
+}
+
 func TestConduct_OptInCalisthenicsRulesReadTheirTerms(t *testing.T) {
 	root := project(t, map[string]string{
 		"go.mod":       goMod,

@@ -119,4 +119,4 @@ Done:
 - `.strictly.yaml`, incomplete audits and the exit codes above.
 - Strictly passes its own audit (`make dogfood`) and golangci-lint (`make lint`: complexity budget, dependency direction between packages, correctness, idiom and doc comments); a `pre-commit` hook runs both. The `check` workflow in `.github/workflows` runs `make check` on every push to `main` and on every pull request.
 
-All nine rules of Object Calisthenics are covered. Strictly does not hold its own code to the opt-in axioms.
+All nine rules of Object Calisthenics are covered. Of the opt-in axioms, Strictly holds its own code only to `calisthenics/no-getters-setters` and `calisthenics/no-abbreviations`, which its `.strictly.yaml` enables.

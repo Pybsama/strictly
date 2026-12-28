@@ -13,6 +13,11 @@ import (
 )
 
 // judge audits target and fails the test when the audit itself cannot run.
+// inspects reports whether a Verdict says it inspected this many files.
+func inspects(judgment verdict.Verdict, files int) bool {
+	return strings.Contains(judgment.Summary(0), fmt.Sprintf(" %d artifact", files))
+}
+
 func judge(t *testing.T, root, target string, axioms ...string) verdict.Verdict {
 	t.Helper()
 	judgment, err := audit.Conduct(audit.Scope{TargetPath: filepath.Join(root, filepath.FromSlash(target)), EnabledAxioms: axioms})
@@ -68,8 +73,8 @@ func TestConduct_ReportsFilesThatCouldNotBeInspected(t *testing.T) {
 		if judgment.Omissions()[0].Reason == "" {
 			t.Error("an omission must say why the file was not inspected")
 		}
-		if judgment.InspectedCount() != 2 {
-			t.Errorf("got %d inspected, want 2", judgment.InspectedCount())
+		if !inspects(judgment, 2) {
+			t.Errorf("got %q, want 2 inspected", judgment.Summary(0))
 		}
 		if judgment.IsComplete() || judgment.IsApproved() || !judgment.IsRejected() {
 			t.Errorf("got complete=%v approved=%v rejected=%v, want an incomplete rejection",
@@ -79,9 +84,9 @@ func TestConduct_ReportsFilesThatCouldNotBeInspected(t *testing.T) {
 
 	t.Run("an audit that found nothing but left a file out is not an approval", func(t *testing.T) {
 		judgment := judge(t, root, "cart/broken.go")
-		if judgment.IsApproved() || judgment.IsRejected() || judgment.InspectedCount() != 0 {
-			t.Errorf("got approved=%v rejected=%v inspected=%d, want neither with nothing inspected",
-				judgment.IsApproved(), judgment.IsRejected(), judgment.InspectedCount())
+		if judgment.IsApproved() || judgment.IsRejected() || !inspects(judgment, 0) {
+			t.Errorf("got approved=%v rejected=%v and %q, want neither with nothing inspected",
+				judgment.IsApproved(), judgment.IsRejected(), judgment.Summary(0))
 		}
 	})
 
@@ -114,9 +119,9 @@ func TestConduct_LeavesOutDirectoriesThatHoldNoProjectCode(t *testing.T) {
 
 	t.Run("fixtures, vendored trees and hidden directories are not walked", func(t *testing.T) {
 		judgment := judge(t, root, ".")
-		if !judgment.IsComplete() || judgment.InspectedCount() != 2 {
-			t.Errorf("got %d inspected and omissions %v, want 2 inspected and none omitted",
-				judgment.InspectedCount(), judgment.Omissions())
+		if !judgment.IsComplete() || !inspects(judgment, 2) {
+			t.Errorf("got %q and omissions %v, want 2 inspected and none omitted",
+				judgment.Summary(0), judgment.Omissions())
 		}
 	})
 
@@ -262,9 +267,9 @@ func TestConduct_JudgesTestFilesOnlyWhenTheCharterAsks(t *testing.T) {
 
 	t.Run("test files are left out by default", func(t *testing.T) {
 		judgment := judge(t, project(t, files), ".")
-		if !judgment.IsApproved() || judgment.InspectedCount() != 1 {
-			t.Errorf("got %d inspected and %v, want the one source file approved",
-				judgment.InspectedCount(), judgment.Violations())
+		if !judgment.IsApproved() || !inspects(judgment, 1) {
+			t.Errorf("got %q and %v, want the one source file approved",
+				judgment.Summary(0), judgment.Violations())
 		}
 	})
 
@@ -274,8 +279,8 @@ func TestConduct_JudgesTestFilesOnlyWhenTheCharterAsks(t *testing.T) {
 		assertViolations(t, guided(t, root, ".", collections.Axiom),
 			"ledger/ledger_test.go:8 collection 'Ledger.lines' is mutated in 'add'",
 		)
-		if inspected := judge(t, root, ".").InspectedCount(); inspected != 2 {
-			t.Errorf("got %d inspected, want the source file and its test", inspected)
+		if judgment := judge(t, root, "."); !inspects(judgment, 2) {
+			t.Errorf("got %q, want the source file and its test inspected", judgment.Summary(0))
 		}
 	})
 }
@@ -304,8 +309,8 @@ func TestConduct_DoesNotJudgeGeneratedFiles(t *testing.T) {
 			"ledger/late.go":     "package ledger\n\n// Code generated after the clause. DO NOT EDIT.\n",
 		})
 		judgment := judge(t, root, ".")
-		if judgment.InspectedCount() != 4 || !judgment.IsComplete() {
-			t.Errorf("got %d inspected, want the four hand-written files", judgment.InspectedCount())
+		if !inspects(judgment, 4) || !judgment.IsComplete() {
+			t.Errorf("got %q, want the four hand-written files inspected", judgment.Summary(0))
 		}
 		assertViolations(t, guided(t, root, ".", collections.Axiom),
 			"ledger/flush.go:3 collection 'Batch.lines' is mutated in 'Flush'",

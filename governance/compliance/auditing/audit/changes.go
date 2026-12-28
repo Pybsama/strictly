@@ -59,9 +59,9 @@ func (c changes) files() ([]string, error) {
 }
 
 // run runs one Git command in the directory and returns what it prints.
-func (c changes) run(args ...string) (string, error) {
+func (c changes) run(arguments ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
-	command := exec.Command("git", append([]string{"-C", c.dir}, args...)...)
+	command := exec.Command("git", append([]string{"-C", c.dir}, arguments...)...)
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
 		return "", fmt.Errorf("--diff needs a Git repository and a commit to compare with: %w", errors.Join(err, errors.New(strings.TrimSpace(stderr.String()))))
@@ -70,8 +70,8 @@ func (c changes) run(args ...string) (string, error) {
 }
 
 // git runs one Git command that prints names, which it separates with a NUL byte.
-func (c changes) git(args ...string) ([]string, error) {
-	printed, err := c.run(args...)
+func (c changes) git(arguments ...string) ([]string, error) {
+	printed, err := c.run(arguments...)
 	if err != nil {
 		return nil, err
 	}

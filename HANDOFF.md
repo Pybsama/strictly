@@ -59,4 +59,5 @@ Other agents can pick up any of the following isolated workstreams without merge
 
 ### Workstream E: Remaining Object Calisthenics Rules
 - **Done:** rules 3, 6, 7, 8 and 9 exist as opt-in axioms; `BOOTSTRAP.md`, section 3, lists them.
-- **Left:** Strictly does not pass them itself (`./bin/strictly check . --axioms=all` reports what each one finds), and none is enabled for its own audit.
+- **Done:** Strictly passes `calisthenics/no-getters-setters` and `calisthenics/no-abbreviations`, and its `.strictly.yaml` enables both for its own audit (`make dogfood`).
+- **Left:** Strictly does not pass the other three itself, `calisthenics/wrap-primitives`, `calisthenics/small-entities` and `calisthenics/max-instance-variables` (`./bin/strictly check . --axioms=all` reports what each one finds), and none of them is enabled for its own audit.

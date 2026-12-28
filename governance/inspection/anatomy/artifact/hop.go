@@ -40,9 +40,14 @@ func (h Hop) strangerCount() int {
 	return 0
 }
 
-// leavesProject informa se o salto é feito a um tipo de fora do Project.
-func (h Hop) leavesProject() bool {
-	return h.outside
+// strangersFrom conta os objetos do Project atravessados a partir deste salto, ele e os que o
+// seguem. Um salto feito a um tipo de fora encerra a contagem: dali em diante a cadeia segue o
+// desenho de uma biblioteca que o projeto não governa.
+func (h Hop) strangersFrom(following Hops) int {
+	if h.outside {
+		return 0
+	}
+	return h.strangerCount() + following.Strangers()
 }
 
 // Hops são os saltos de uma Chain, do primeiro ao último.
@@ -52,19 +57,10 @@ type Hops []Hop
 // salto feito a um tipo de fora: dali em diante a cadeia segue o desenho de uma biblioteca que o
 // projeto não governa.
 func (h Hops) Strangers() int {
-	reached := slices.IndexFunc(h, Hop.leavesProject)
-	if reached < 0 {
-		return h.strangers()
+	if len(h) == 0 {
+		return 0
 	}
-	return h[:reached].strangers()
-}
-
-func (h Hops) strangers() int {
-	strangers := 0
-	for _, hop := range h {
-		strangers += hop.strangerCount()
-	}
-	return strangers
+	return h[0].strangersFrom(h[1:])
 }
 
 // StayOnReceiver informa se todo salto antes do último mantém a cadeia no mesmo objeto. O
@@ -171,8 +167,8 @@ func (p *Project) embedsBehavior(owner Declaration, depth int) bool {
 }
 
 // isOutside informa se o pacote é conhecido e não faz parte do Project: uma biblioteca externa.
-func (p *Project) isOutside(pkg string) bool {
-	return pkg != "" && !p.packages.holds(pkg)
+func (p *Project) isOutside(importPath string) bool {
+	return importPath != "" && !p.packages.holds(importPath)
 }
 
 // bearingOf situa uma Reference escrita em um Artifact.

@@ -18,7 +18,7 @@ func TestConduct_StrictlyApprovesItself(t *testing.T) {
 	if err != nil {
 		t.Fatalf("auditing Strictly itself: %v", err)
 	}
-	if judgment.InspectedCount() == 0 {
+	if inspects(judgment, 0) {
 		t.Fatalf("no artifacts inspected under %s", root)
 	}
 	for _, omission := range judgment.Omissions() {

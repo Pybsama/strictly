@@ -31,7 +31,8 @@ type Behavior struct {
 // Input é um parâmetro declarado por um Behavior.
 type Input struct {
 	Name      string
-	Primitive string // Nome do primitivo declarado, também atrás de ponteiro; vazio quando não é um
+	Type      Reference // Forma do tipo declarado do parâmetro
+	Primitive string    // Nome do primitivo declarado, também atrás de ponteiro; vazio quando não é um
 	At        Location
 }
 

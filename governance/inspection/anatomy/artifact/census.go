@@ -14,9 +14,9 @@ func (c census) record(source *Artifact) {
 }
 
 // paths devolve os caminhos dos arquivos de um pacote, em ordem.
-func (c census) paths(pkg string) []string {
-	paths := make([]string, 0, len(c[pkg]))
-	for _, source := range c[pkg] {
+func (c census) paths(importPath string) []string {
+	paths := make([]string, 0, len(c[importPath]))
+	for _, source := range c[importPath] {
 		paths = append(paths, source.Path)
 	}
 	slices.Sort(paths)
@@ -24,9 +24,9 @@ func (c census) paths(pkg string) []string {
 }
 
 // methodLines soma as linhas dos métodos que um tipo do pacote declara, em qualquer arquivo.
-func (c census) methodLines(pkg, owner string) int {
+func (c census) methodLines(importPath, owner string) int {
 	lines := 0
-	for _, source := range c[pkg] {
+	for _, source := range c[importPath] {
 		lines += source.methodLines(owner)
 	}
 	return lines

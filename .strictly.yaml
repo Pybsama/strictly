@@ -1,0 +1,5 @@
+axioms:
+  calisthenics/no-getters-setters:
+    enabled: true
+  calisthenics/no-abbreviations:
+    enabled: true

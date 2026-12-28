@@ -3,9 +3,11 @@ package charter_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/diurnel/strictly/governance/axioms/calisthenics/collections"
 	"github.com/diurnel/strictly/governance/compliance/auditing/charter"
 	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
@@ -32,9 +34,6 @@ axioms:
 	if terms.Enables("calisthenics/no-else") {
 		t.Error("expected calisthenics/no-else to be disabled")
 	}
-	if terms.CollectionLevel() != "restrictive" {
-		t.Errorf("got level %q, want restrictive", terms.CollectionLevel())
-	}
 	want := []artifact.Identity{
 		{Package: "github.com/acme/shop/cart", Name: "Cart"},
 		{Package: "gopkg.in/acme.v2/cart", Name: "Lines"},
@@ -42,6 +41,24 @@ axioms:
 	got := terms.DedicatedTypes()
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("got dedicated types %v, want %v", got, want)
+	}
+	assertCustody(t, &terms, collections.LevelRestrictive, want)
+}
+
+// assertCustody checks that a Charter establishes the terms of first-class-collections at a level,
+// with these dedicated types entrusted.
+func assertCustody(t *testing.T, terms *charter.Charter, level string, dedicated []artifact.Identity) {
+	t.Helper()
+	got, err := terms.Custody()
+	if err != nil {
+		t.Fatalf("unexpected custody error: %v", err)
+	}
+	want, err := collections.Establish(level, dedicated)
+	if err != nil {
+		t.Fatalf("unexpected error establishing the expected custody: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got custody %+v, want %+v at level %q", got, want, level)
 	}
 }
 
@@ -51,8 +68,14 @@ func TestParse_ReadsWhetherTestsAreJudged(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: unexpected error: %v", raw, err)
 		}
-		if terms.JudgesTests() != want {
-			t.Errorf("%q: got tests judged %v, want %v", raw, terms.JudgesTests(), want)
+		if terms.Admits(charter.Test) != want {
+			t.Errorf("%q: got tests admitted %v, want %v", raw, terms.Admits(charter.Test), want)
+		}
+		if !terms.Admits(charter.Source) || terms.Admits(charter.Unread) {
+			t.Errorf("%q: Go source must always be admitted, and nothing else but tests", raw)
+		}
+		if strings.Contains(terms.Sought(), "tests: true") == want {
+			t.Errorf("%q: got %q, want the hint about tests only when they are left out", raw, terms.Sought())
 		}
 	}
 }
@@ -63,9 +86,10 @@ func TestParse_DefaultsWhenEmpty(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: unexpected error: %v", raw, err)
 		}
-		if !terms.Enables("calisthenics/no-else") || terms.CollectionLevel() != "" || len(terms.DedicatedTypes()) != 0 {
+		if !terms.Enables("calisthenics/no-else") || len(terms.DedicatedTypes()) != 0 {
 			t.Errorf("%q: expected the built-in defaults, got %+v", raw, terms)
 		}
+		assertCustody(t, &terms, collections.LevelDefault, nil)
 	}
 }
 

@@ -50,8 +50,11 @@ func (v Verdict) IsRejected() bool { return len(v.violations) > 0 }
 // IsComplete reports whether every file the audit needed could be inspected.
 func (v Verdict) IsComplete() bool { return len(v.omissions) == 0 }
 
-// InspectedCount is the number of target files that were actually inspected.
-func (v Verdict) InspectedCount() int { return v.inspected }
+// Retaining returns this Verdict with only the Violations given, from what it inspected and
+// with what it left out: the judgment of a narrower question asked of the same audit.
+func (v Verdict) Retaining(found []Violation) Verdict {
+	return Issue(v.inspected, found, v.omissions)
+}
 
 // Violations returns a copy of what the Audit found, sorted by location.
 func (v Verdict) Violations() []Violation { return v.violations.copy() }

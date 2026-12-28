@@ -211,6 +211,17 @@ func (a *Artifact) FluentMethods() map[string]bool {
 	return a.Behaviors.FluentMethods()
 }
 
+// Origin devolve a identidade de um tipo de outro pacote citado pela Reference: o caminho de
+// importação do pacote e o nome do tipo. Falso quando a Reference não nomeia um tipo qualificado
+// ou o pacote não é importado pelo Artifact.
+func (a *Artifact) Origin(ref Reference) (Identity, bool) {
+	if !ref.IsNamed() || ref.Qualifier == "" {
+		return Identity{}, false
+	}
+	importPath, found := a.importedAs(ref.Qualifier, nil)
+	return Identity{Package: importPath, Name: ref.Name}, found
+}
+
 // importedAs devolve o caminho do pacote que o Artifact cita pelo nome local dado.
 func (a *Artifact) importedAs(qualifier string, declared packageNames) (string, bool) {
 	return a.Imports.pathBehind(qualifier, declared)

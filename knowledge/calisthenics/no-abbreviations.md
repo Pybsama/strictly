@@ -33,6 +33,7 @@ references:
 
 ## 3. Known Exceptions & False Positives (Edge Cases)
 These **MUST NOT** trigger a violation:
+- **The names Go gives some types:** a parameter named as the community of the language names it for its type of the standard library is accepted, also behind a pointer and under an import alias: `t` for `testing.T`, `b` for `testing.B`, `f` for `testing.F`, `m` for `testing.M`, `tb` for `testing.TB`, `r` for `net/http.Request` and `io.Reader`, `w` for `net/http.ResponseWriter` and `io.Writer`. The same name for any other type (`r io.Writer`, `t string`) is judged like any other.
 - **Receivers:** a one-letter receiver (`func (c *Cart)`) is the idiom of the language and is not inspected.
 - **Local variables, named results and the variables of loops** are not inspected: a short name in a short scope is read next to its declaration.
 - **Unnamed and blank parameters** (`_`) name nothing.
@@ -42,6 +43,7 @@ These **MUST NOT** trigger a violation:
 Known blind spots:
 - The axiom knows lists, not language: an abbreviation that is on no list (`cust`, `qty`) is accepted, unless the project forbids it.
 - The second half of the original rule, that a name of more than two words hides a misplaced responsibility, is not judged.
+- The names Go gives types are a fixed list: a convention of another package (`w` for a `bufio.Writer`) is not known, and the list is not configurable; `allowed` accepts a name for every type.
 - Package names, constants, package-level variables that hold data, type parameters and the methods an interface declares are not inspected.
 
 ## 4. Configuration Parameters
