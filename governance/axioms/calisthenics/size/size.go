@@ -35,7 +35,6 @@ func Allow(maxLines, maxFiles int) Limit {
 
 // Breach é um tipo ou um pacote maior do que o limite.
 type Breach struct {
-	Axiom   string
 	Subject string // O que passou do limite (ex: type 'Cart', package 'cart')
 	Unit    string // lines ou files
 	Actual  int
@@ -70,7 +69,7 @@ func (l Limit) long(lines int, spec artifact.TypeSpec) []Breach {
 		return nil
 	}
 	subject := fmt.Sprintf("type '%s' with its methods", spec.Name)
-	return []Breach{{Axiom: Axiom, Subject: subject, Unit: "lines", Actual: lines, Max: l.maxLines, At: spec.At}}
+	return []Breach{{Subject: subject, Unit: "lines", Actual: lines, Max: l.maxLines, At: spec.At}}
 }
 
 // crowded devolve a quebra de um pacote com mais arquivos do que o limite, reportada no
@@ -82,5 +81,5 @@ func (l Limit) crowded(project *artifact.Project, target *artifact.Artifact) []B
 	}
 	subject := fmt.Sprintf("package '%s'", target.PackageName)
 	at := artifact.Location{Path: target.Path, Line: 1, Column: 1}
-	return []Breach{{Axiom: Axiom, Subject: subject, Unit: "files", Actual: files, Max: l.maxFiles, At: at}}
+	return []Breach{{Subject: subject, Unit: "files", Actual: files, Max: l.maxFiles, At: at}}
 }

@@ -13,7 +13,6 @@ const Axiom = "calisthenics/wrap-primitives"
 
 // Breach é um primitivo exposto na interface pública: em um campo ou em um parâmetro.
 type Breach struct {
-	Axiom     string
 	Subject   string // Onde o primitivo aparece (ex: field 'Order.Total')
 	Primitive string
 	At        artifact.Location
@@ -53,20 +52,17 @@ func exposedFields(spec artifact.TypeSpec) []Breach {
 }
 
 func exposedField(owner string, field artifact.FieldSpec) []Breach {
-	if !field.IsExported || field.Primitive == "" {
+	if !field.Kind.IsExported() || field.Primitive == "" {
 		return nil
 	}
 	subject := fmt.Sprintf("field '%s.%s'", owner, field.Name)
-	return []Breach{{Axiom: Axiom, Subject: subject, Primitive: field.Primitive, At: field.At}}
+	return []Breach{{Subject: subject, Primitive: field.Primitive, At: field.At}}
 }
 
 // exposedInputs devolve os parâmetros de um comportamento exportado declarados com um primitivo.
 func exposedInputs(behavior artifact.Behavior) []Breach {
-	if !behavior.IsExported {
-		return nil
-	}
 	var found []Breach
-	for input := range behavior.AllInputs() {
+	for input := range behavior.ExposedInputs() {
 		found = append(found, exposedInput(behavior.Name, input)...)
 	}
 	return found
@@ -77,5 +73,5 @@ func exposedInput(behavior string, input artifact.Input) []Breach {
 		return nil
 	}
 	subject := fmt.Sprintf("parameter '%s' of '%s'", input.Name, behavior)
-	return []Breach{{Axiom: Axiom, Subject: subject, Primitive: input.Primitive, At: input.At}}
+	return []Breach{{Subject: subject, Primitive: input.Primitive, At: input.At}}
 }

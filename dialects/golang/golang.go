@@ -32,14 +32,17 @@ func Inspect(path string, source []byte) (*artifact.Artifact, error) {
 
 	return &artifact.Artifact{
 		Path:        path,
-		Dialect:     "go",
-		Generated:   isGenerated(source[:fset.Position(file.Package).Offset]),
-		Test:        IsTest(filepath.Base(path)),
 		PackageName: file.Name.Name,
-		Imports:     extractImports(file),
-		Types:       types,
-		Variables:   scope.variables,
-		Behaviors:   behaviors,
+		Role: artifact.Role{
+			Generated: isGenerated(source[:fset.Position(file.Package).Offset]),
+			Test:      IsTest(filepath.Base(path)),
+		},
+		Contents: artifact.Contents{
+			Imports:   extractImports(file),
+			Types:     types,
+			Variables: scope.variables,
+			Behaviors: behaviors,
+		},
 	}, nil
 }
 
@@ -77,14 +80,12 @@ func behaviorsDeclaredBy(
 	if !ok {
 		return nil
 	}
-	behavior := extractBehavior(fset, path, fn)
 	seen := scope.observe(fset, path, fn)
-	behavior.Handlings, behavior.Intakes, behavior.Handovers = seen.handlings, seen.intakes, seen.handovers
-	behavior.Forwards, behavior.Yields = seen.forwards, seen.yields
+	var chains artifact.Chains
 	if fn.Body != nil {
-		behavior.Chains = chainsIn(fset, path, fn.Body, importedPkgs, seen.origins)
+		chains = chainsIn(fset, path, fn.Body, importedPkgs, seen.origins)
 	}
-	return artifact.Behaviors{behavior}
+	return artifact.Behaviors{extractBehavior(fset, path, fn, chains, seen.traffic)}
 }
 
 // initializing reads the code written where package-level variables are initialized: the
@@ -129,13 +130,14 @@ func (i initializing) behaviorOf(spec *ast.ValueSpec) artifact.Behaviors {
 	}
 	start, end := i.fset.Position(spec.Pos()), i.fset.Position(spec.End())
 	behavior := artifact.Behavior{
-		Name:      spec.Names[0].Name,
-		LineCount: end.Line - start.Line + 1,
-		At:        artifact.Location{Path: i.path, Line: start.Line, Column: start.Column},
-		Blocks:    blocksIn(i.fset, i.path, written...),
-		Chains:    chains,
-		Handlings: seen.handlings,
-		Handovers: seen.handovers,
+		Name: spec.Names[0].Name,
+		At:   artifact.Location{Path: i.path, Line: start.Line, Column: start.Column},
+		Body: artifact.Body{
+			Lines:  end.Line - start.Line + 1,
+			Blocks: blocksIn(i.fset, i.path, written...),
+			Chains: chains,
+		},
+		Traffic: artifact.Traffic{Handlings: seen.traffic.Handlings, Handovers: seen.traffic.Handovers},
 	}
 	if behavior.IsIdle() {
 		return nil
@@ -201,14 +203,16 @@ func extractType(fset *token.FileSet, path string, spec *ast.TypeSpec) artifact.
 	end := fset.Position(spec.End())
 	return artifact.TypeSpec{
 		Name:       spec.Name.Name,
-		Underlying: referenceOf(spec.Type),
-		IsAlias:    spec.Assign != token.NoPos,
 		IsExported: spec.Name.IsExported(),
-		Parameters: namesOf(spec.TypeParams),
-		Fields:     extractFields(fset, path, spec.Type),
-		Methods:    extractMethods(spec.Type),
-		LineCount:  end.Line - start.Line + 1,
-		At:         artifact.Location{Path: path, Line: start.Line, Column: start.Column},
+		Definition: artifact.Definition{
+			Underlying: referenceOf(spec.Type),
+			IsAlias:    spec.Assign != token.NoPos,
+			Parameters: namesOf(spec.TypeParams),
+			Fields:     extractFields(fset, path, spec.Type),
+			Methods:    extractMethods(spec.Type),
+		},
+		LineCount: end.Line - start.Line + 1,
+		At:        artifact.Location{Path: path, Line: start.Line, Column: start.Column},
 	}
 }
 
@@ -262,19 +266,12 @@ func extractFields(fset *token.FileSet, path string, expr ast.Expr) artifact.Fie
 // fieldsDeclaredBy expands one struct field declaration (a, b T) into one FieldSpec per name.
 // An embedded field has no name of its own and is known by its type name.
 func fieldsDeclaredBy(fset *token.FileSet, path string, field *ast.Field) []artifact.FieldSpec {
-	typeName, isPrim := classifyFieldType(field.Type)
 	ref := referenceOf(field.Type)
-	spec := artifact.FieldSpec{
-		TypeName:     typeName,
-		Type:         ref,
-		IsPrimitive:  isPrim,
-		Primitive:    primitiveNamed(field.Type),
-		IsCollection: ref.Shape == artifact.ShapeCollection,
-	}
+	spec := artifact.FieldSpec{Type: ref, Primitive: primitiveNamed(field.Type)}
 	if len(field.Names) == 0 {
 		pos := fset.Position(field.Pos())
 		spec.Name = ref.Name
-		spec.IsEmbedded = true
+		spec.Kind = artifact.FieldEmbedded
 		spec.At = artifact.Location{Path: path, Line: pos.Line, Column: pos.Column}
 		return []artifact.FieldSpec{spec}
 	}
@@ -282,11 +279,19 @@ func fieldsDeclaredBy(fset *token.FileSet, path string, field *ast.Field) []arti
 	for _, name := range field.Names {
 		pos := fset.Position(name.Pos())
 		spec.Name = name.Name
-		spec.IsExported = name.IsExported()
+		spec.Kind = kindOfName(name)
 		spec.At = artifact.Location{Path: path, Line: pos.Line, Column: pos.Column}
 		fields = append(fields, spec)
 	}
 	return fields
+}
+
+// kindOfName tells whether a field declared with a name of its own is visible outside the package.
+func kindOfName(name *ast.Ident) artifact.FieldKind {
+	if name.IsExported() {
+		return artifact.FieldExported
+	}
+	return artifact.FieldUnexported
 }
 
 // referenceOf translates a Go type expression into the structural shape the axioms reason about.
@@ -412,22 +417,6 @@ func qualifiedReference(selector *ast.SelectorExpr) artifact.Reference {
 	return artifact.Named(pkg.Name, selector.Sel.Name)
 }
 
-func classifyFieldType(expr ast.Expr) (typeName string, isPrimitive bool) {
-	switch t := expr.(type) {
-	case *ast.ArrayType:
-		return "slice/array", false
-	case *ast.MapType:
-		return "map", false
-	case *ast.Ident:
-		return t.Name, isGoPrimitive(t.Name)
-	case *ast.StarExpr:
-		inner, _ := classifyFieldType(t.X)
-		return "*" + inner, false
-	default:
-		return "complex", false
-	}
-}
-
 // primitiveNamed names the predeclared primitive a type expression writes directly, also behind
 // pointers (*int => int). A slice, a map, a named type or a variadic parameter writes none.
 func primitiveNamed(declared ast.Expr) string {
@@ -483,32 +472,41 @@ func isGoPrimitive(name string) bool {
 	}
 }
 
-func extractBehavior(fset *token.FileSet, path string, function *ast.FuncDecl) artifact.Behavior {
+// extractBehavior builds the Behavior of a function declaration from its signature, its body
+// and the chains and collection traffic already read from that body.
+func extractBehavior(
+	fset *token.FileSet,
+	path string,
+	function *ast.FuncDecl,
+	chains artifact.Chains,
+	traffic artifact.Traffic,
+) artifact.Behavior {
 	start, end := fset.Position(function.Pos()), fset.Position(function.End())
-	b := artifact.Behavior{
-		Name:       function.Name.Name,
+	body := artifact.Body{Lines: end.Line - start.Line + 1, Chains: chains, Accessor: accessorOf(function)}
+	if function.Body != nil {
+		body.Blocks = blocksIn(fset, path, function.Body)
+	}
+	return artifact.Behavior{
+		Name:      function.Name.Name,
+		At:        artifact.Location{Path: path, Line: start.Line, Column: start.Column},
+		Signature: signatureOf(fset, path, function),
+		Body:      body,
+		Traffic:   traffic,
+	}
+}
+
+// signatureOf reads who receives a function, whether it is exported, what it takes and the
+// shape of the first value it returns.
+func signatureOf(fset *token.FileSet, path string, function *ast.FuncDecl) artifact.Signature {
+	signature := artifact.Signature{
 		IsExported: function.Name.IsExported(),
 		Inputs:     inputsOf(fset, path, function.Type.Params),
-		Accessor:   accessorOf(function),
-		LineCount:  end.Line - start.Line + 1,
-		At:         artifact.Location{Path: path, Line: start.Line, Column: start.Column},
+		Result:     firstResult(function.Type),
 	}
-
 	if function.Recv != nil && len(function.Recv.List) > 0 {
-		b.OwnerAlias, b.OwnerType = receiverOf(function.Recv.List[0])
-		b.OwnerParameters = receiverParameters(function.Recv.List[0].Type)
+		signature.Receiver = receiverOf(function.Recv.List[0])
 	}
-
-	if function.Type != nil && function.Type.Results != nil && len(function.Type.Results.List) > 0 {
-		b.ReturnType = unwrapTypeName(function.Type.Results.List[0].Type)
-		b.Result = referenceOf(function.Type.Results.List[0].Type)
-	}
-
-	if function.Body != nil {
-		b.Blocks = blocksIn(fset, path, function.Body)
-	}
-
-	return b
+	return signature
 }
 
 // namesOf lists the names declared by a list of type parameters ([K comparable, V any] => K, V).
@@ -548,12 +546,14 @@ func receiverParameters(receiver ast.Expr) artifact.Parameters {
 	return names
 }
 
-// receiverOf returns the alias and the type name of a method receiver.
-func receiverOf(recv *ast.Field) (alias, typeName string) {
+// receiverOf reads the receiver of a method: the name it is given, its type and the type
+// parameters as the method names them.
+func receiverOf(recv *ast.Field) artifact.Receiver {
+	receiver := artifact.Receiver{Type: unwrapTypeName(recv.Type), Parameters: receiverParameters(recv.Type)}
 	if len(recv.Names) > 0 {
-		alias = recv.Names[0].Name
+		receiver.Alias = recv.Names[0].Name
 	}
-	return alias, unwrapTypeName(recv.Type)
+	return receiver
 }
 
 func unwrapTypeName(expr ast.Expr) string {

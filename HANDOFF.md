@@ -44,12 +44,12 @@ Other agents can pick up any of the following isolated workstreams without merge
 - **Goal:** Enforce Clean Architecture / DDD dependency rules (e.g., `governance/` must NEVER import `dialects/` or `cmd/`).
 - **Approach:**
   1. Write `knowledge/architecture/layer-boundaries.md`.
-  2. Use `artifact.Artifact.Imports` and `Package`, which the Go dialect and the audit already populate.
+  2. Use the imports of an `artifact.Artifact` (`AllImports`) and its `Package`, which the Go dialect and the audit already populate.
   3. Implement `governance/axioms/architecture/layers`, reading layer rules from `.strictly.yaml` through `charter`.
 
 ### Workstream C: Complexity Metrics (`governance/axioms/complexity/cyclomatic` & `cognitive`)
 - **Goal:** Implement deterministic McCabe Cyclomatic Complexity and SonarSource Cognitive Complexity (penalizing nested control blocks) using `artifact.Block`.
-- **Approach:** Write academic specs in `knowledge/complexity/` first, then implement `O(N)` evaluators over `Behavior.Blocks`. `Block` does not record boolean operators or the number of `case` clauses, which both metrics count.
+- **Approach:** Write academic specs in `knowledge/complexity/` first, then implement `O(N)` evaluators over the blocks of each `Behavior` (`AllBlocks`). `Block` does not record boolean operators or the number of `case` clauses, which both metrics count.
 - **Today:** Strictly's own code is held to these two metrics by golangci-lint (`make lint`), not by axioms.
 - **Also today:** the dependency rules of Workstream B are enforced on Strictly's own code by `depguard` in `.golangci.yml`.
 
@@ -61,5 +61,5 @@ Other agents can pick up any of the following isolated workstreams without merge
 
 ### Workstream E: Remaining Object Calisthenics Rules
 - **Done:** rules 3, 6, 7, 8 and 9 exist as opt-in axioms; `BOOTSTRAP.md`, section 3, lists them.
-- **Done:** Strictly passes `calisthenics/no-getters-setters` and `calisthenics/no-abbreviations`, and its `.strictly.yaml` enables both for its own audit (`make dogfood`).
-- **Left:** Strictly does not pass the other three itself, `calisthenics/wrap-primitives`, `calisthenics/small-entities` and `calisthenics/max-instance-variables` (`./bin/strictly check . --axioms=all` reports what each one finds), and none of them is enabled for its own audit.
+- **Done:** Strictly passes `calisthenics/no-getters-setters`, `calisthenics/no-abbreviations` and `calisthenics/max-instance-variables` with `max_fields: 5` (the axiom's default stays `2` for other projects), and its `.strictly.yaml` enables the three for its own audit (`make dogfood`), all with severity `error`.
+- **Left:** Strictly does not pass the other two itself, `calisthenics/wrap-primitives` and `calisthenics/small-entities` (`./bin/strictly check . --axioms=all` reports what each one finds), and neither is enabled for its own audit.

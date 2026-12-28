@@ -35,7 +35,7 @@ func blocksOf(t *testing.T, body string) string {
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
-	return shapeOf(findBehavior(t, art, "F").Blocks)
+	return shapeOf(findBehavior(t, art, "F").Body.Blocks)
 }
 
 func TestInspect_ExtractsControlBlocks(t *testing.T) {
@@ -106,7 +106,7 @@ func chainsOf(t *testing.T, body string) []string {
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
-	chains := findBehavior(t, art, "F").Chains
+	chains := findBehavior(t, art, "F").Body.Chains
 	rendered := make([]string, 0, len(chains))
 	for _, chain := range chains {
 		rendered = append(rendered, fmt.Sprintf("%s.%s", chain.Initiator, strings.Join(chain.Steps, ".")))
@@ -182,7 +182,7 @@ func TestInspect_PackageCallIsOnlyABareImportedName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
-	chains := findBehavior(t, art, "F").Chains
+	chains := findBehavior(t, art, "F").Body.Chains
 	if len(chains) != 2 || !chains[0].IsPackageCall || chains[1].IsPackageCall {
 		t.Fatalf("got %+v, want a package call followed by an object chain", chains)
 	}
@@ -212,7 +212,7 @@ func (c *Cart) F(orders []Order, v any) {
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
-	chains := findBehavior(t, art, "F").Chains
+	chains := findBehavior(t, art, "F").Body.Chains
 	got := make([]string, 0, len(chains))
 	for _, chain := range chains {
 		route := chain.Route
@@ -255,17 +255,17 @@ var routes = map[string]func(*Cart){
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
-	if len(art.Behaviors) != 2 {
-		t.Fatalf("got %d behaviors, want one for each initializer that does something", len(art.Behaviors))
+	if len(art.Contents.Behaviors) != 2 {
+		t.Fatalf("got %d behaviors, want one for each initializer that does something", len(art.Contents.Behaviors))
 	}
 	handle := findBehavior(t, art, "handle")
-	if got := shapeOf(handle.Blocks); got != "LOOP(IF)" {
+	if got := shapeOf(handle.Body.Blocks); got != "LOOP(IF)" {
 		t.Errorf("blocks of handle: got %q, want %q", got, "LOOP(IF)")
 	}
-	if len(handle.Chains) != 1 || len(handle.Handlings) != 1 {
-		t.Errorf("handle: got %d chains and %d handlings, want 1 and 1", len(handle.Chains), len(handle.Handlings))
+	if len(handle.Body.Chains) != 1 || len(handle.Traffic.Handlings) != 1 {
+		t.Errorf("handle: got %d chains and %d handlings, want 1 and 1", len(handle.Body.Chains), len(handle.Traffic.Handlings))
 	}
-	if routes := findBehavior(t, art, "routes"); len(routes.Handlings) != 1 {
-		t.Errorf("routes: got %d handlings, want the append inside the table", len(routes.Handlings))
+	if routes := findBehavior(t, art, "routes"); len(routes.Traffic.Handlings) != 1 {
+		t.Errorf("routes: got %d handlings, want the append inside the table", len(routes.Traffic.Handlings))
 	}
 }

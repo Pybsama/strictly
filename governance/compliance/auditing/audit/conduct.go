@@ -17,24 +17,13 @@ import (
 	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 )
 
-// Scope is what an Audit is asked to judge: a path, optionally an explicit selection of axioms,
+// Scope is what an Audit is asked to judge: a path, optionally an explicit choice of axioms,
 // optionally only what changed since a commit, and the severity from which a Violation rejects.
 type Scope struct {
-	TargetPath    string
-	EnabledAxioms Selection
-	OnlyAxioms    Selection        // When not empty, the audit enforces these axioms and no other
-	ChangedOnly   bool             // Judge only the files that changed
-	NewOnly       bool             // Judge everything and report only the Violations the change brought
-	Since         string           // The commit to compare with; empty for the last commit
-	FailOn        verdict.Severity // The mildest severity that rejects; the zero value fails on errors only
-}
-
-// files lists what the Scope asks to judge, among the files the audit covers.
-func (s Scope) files(covered coverage) ([]string, error) {
-	if s.ChangedOnly {
-		return covered.changed(s.TargetPath, s.Since)
-	}
-	return covered.discover(s.TargetPath)
+	TargetPath string
+	Axioms     Axioms
+	Diff       Diff
+	FailOn     verdict.Severity // The mildest severity that rejects; the zero value fails on errors only
 }
 
 // Conduct walks the target scope (file, directory, or repository) and issues a Verdict.
@@ -51,17 +40,27 @@ func Conduct(scope Scope) (verdict.Verdict, error) {
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	if scope.NewOnly {
-		return scope.judgeChange(&terms)
+	return scope.judgeUnder(&terms)
+}
+
+// recognize rejects a Scope whose explicit choice of axioms names no axiom.
+func (s Scope) recognize() error {
+	return s.Axioms.recognize()
+}
+
+// judgeUnder audits the Scope under the terms of a Charter: what it names, or, when it asks for
+// the new Violations only, the whole target before and after the change.
+func (s Scope) judgeUnder(terms *charter.Charter) (verdict.Verdict, error) {
+	if s.Diff.NewOnly {
+		return s.judgeChange(terms)
 	}
-	return scope.judge(&terms)
+	return s.judge(terms)
 }
 
 // judge audits what the Scope names under the terms of a Charter.
 func (s Scope) judge(terms *charter.Charter) (verdict.Verdict, error) {
-	scope := s
 	covered := coverage{terms: terms}
-	files, err := scope.files(covered)
+	files, err := s.Diff.files(covered, s.TargetPath)
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
@@ -70,10 +69,10 @@ func (s Scope) judge(terms *charter.Charter) (verdict.Verdict, error) {
 		return verdict.Verdict{}, err
 	}
 
-	axioms := newDocket(scope.enforcing(terms), terms, custody)
+	axioms := newDocket(s.Axioms.enforcing(terms), terms, custody)
 	heard := axioms.inspect(files)
 	if len(files) > 0 && heard.judgedNothing() {
-		return verdict.Verdict{}, fmt.Errorf("nothing to inspect in %s: every Go file found is generated", scope.TargetPath)
+		return verdict.Verdict{}, fmt.Errorf("nothing to inspect in %s: every Go file found is generated", s.TargetPath)
 	}
 	inspected := heard.sources()
 
@@ -85,7 +84,7 @@ func (s Scope) judge(terms *charter.Charter) (verdict.Verdict, error) {
 	omissions := append(heard.omissions(), unread...)
 
 	slices.SortFunc(violations, byLocation)
-	return verdict.Issue(len(inspected), violations, distinct(omissions)).FailingAt(scope.FailOn), nil
+	return verdict.Issue(len(inspected), violations, distinct(omissions)).FailingAt(s.FailOn), nil
 }
 
 // graded gives every Violation the severity its axiom has under the terms of a Charter.
@@ -220,23 +219,30 @@ func (s Selection) selects(axiom string) bool {
 	return slices.Contains(s, axiom) || slices.Contains(s, category) || slices.Contains(s, everything)
 }
 
-// recognize rejects a Scope whose explicit selection names no axiom.
-func (s Scope) recognize() error {
-	if len(s.EnabledAxioms) > 0 && len(s.OnlyAxioms) > 0 {
+// Axioms is the explicit choice of axioms a Scope makes on top of the Charter: some to add to the
+// ones it enables, or the only ones to enforce.
+type Axioms struct {
+	Enabled Selection // Added to the axioms the Charter enables
+	Only    Selection // When not empty, the audit enforces these axioms and no other
+}
+
+// recognize rejects a choice that names no axiom, or that both adds axioms and replaces them.
+func (a Axioms) recognize() error {
+	if len(a.Enabled) > 0 && len(a.Only) > 0 {
 		return errors.New("--axioms adds to the configured axioms and --only replaces them: use one of them")
 	}
-	return errors.Join(s.EnabledAxioms.recognize(), s.OnlyAxioms.recognize())
+	return errors.Join(a.Enabled.recognize(), a.Only.recognize())
 }
 
 // enforcing decides which axioms an audit enforces: the ones the Charter enables, plus the ones
 // the explicit selection adds. A selection never takes an axiom away. An exclusive selection
-// (OnlyAxioms) replaces all of that: the audit enforces what it names and nothing else.
-func (s Scope) enforcing(terms *charter.Charter) func(string) bool {
-	if len(s.OnlyAxioms) > 0 {
-		return s.OnlyAxioms.selects
+// (Only) replaces all of that: the audit enforces what it names and nothing else.
+func (a Axioms) enforcing(terms *charter.Charter) func(string) bool {
+	if len(a.Only) > 0 {
+		return a.Only.selects
 	}
 	return func(axiom string) bool {
-		return s.EnabledAxioms.selects(axiom) || terms.Enables(axiom)
+		return a.Enabled.selects(axiom) || terms.Enables(axiom)
 	}
 }
 

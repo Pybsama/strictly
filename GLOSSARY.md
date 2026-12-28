@@ -123,3 +123,7 @@ _Avoid_: Helpers, utilities, stdlib table
 **Yield**:
 A **Behavior** returning a **Collection** field or a package-level Collection as it is, so that whoever handles the result handles the Collection itself.
 _Avoid_: Getter (a getter may return a copy), exposure
+
+**Traffic**:
+Everything a **Behavior** does with **Collections**: the **Handlings** it applies to fields, the **Handovers** it makes, what it does with the Collections it receives as parameters, and what it **Yields**.
+_Avoid_: Usage, collection operations

@@ -79,7 +79,7 @@ func TestConduct_GradesTheNewViolationsOfAChange(t *testing.T) {
 	mustCreate(t, root, "ledger/label.go", labelSource)
 
 	for threshold, rejected := range map[verdict.Severity]bool{verdict.Error: false, verdict.Warning: true} {
-		judgment, err := audit.Conduct(audit.Scope{TargetPath: root, NewOnly: true, FailOn: threshold})
+		judgment, err := audit.Conduct(audit.Scope{TargetPath: root, Diff: audit.Diff{NewOnly: true}, FailOn: threshold})
 		if err != nil {
 			t.Fatalf("unexpected audit error: %v", err)
 		}

@@ -7,25 +7,111 @@ import (
 
 // Behavior representa um comportamento executável (método ou função).
 type Behavior struct {
-	Name            string
-	OwnerType       string     // Vazio se for função isolada; nome da struct/classe se for método
-	OwnerAlias      string     // Alias do receiver (ex: "c", "this", "self")
-	OwnerParameters Parameters // Parâmetros de tipo como o receiver os nomeia (func (s *Stack[E]))
-	ReturnType      string     // ex: "QueryBuilder" (normalizado sem ponteiro/referência)
-	Result          Reference  // Forma do primeiro valor devolvido; zero quando não devolve nada
-	Chains          Chains
-	Blocks          Blocks
-	Handlings       Handlings
-	Intakes         Intakes   // Manipulações aplicadas aos próprios parâmetros
-	Handovers       Handovers // Campos entregues como argumento a outras funções
-	Forwards        Forwards  // Parâmetros repassados como argumento a outras funções
-	Yields          Access    // Campo ou variável de pacote devolvido como está; zero quando não há
-	Nested          Behaviors
-	IsExported      bool     // Visível fora do pacote
-	Inputs          Inputs   // Parâmetros declarados, na ordem
-	Accessor        Accessor // Preenchido quando o corpo só devolve ou só grava um campo do dono
-	LineCount       int      // Linhas da declaração, da assinatura ao fim do corpo
-	At              Location
+	Name      string
+	At        Location
+	Signature Signature // A quem pertence, o que recebe e o que devolve
+	Body      Body      // A forma do corpo
+	Traffic   Traffic   // O que faz com coleções
+}
+
+// Signature é o que um comportamento declara a quem o chama: o dono que o recebe, se é visível
+// fora do pacote, os parâmetros e o que devolve.
+type Signature struct {
+	Receiver   Receiver  // Zero quando é uma função isolada
+	IsExported bool      // Visível fora do pacote
+	Inputs     Inputs    // Parâmetros declarados, na ordem
+	Result     Reference // Forma do primeiro valor devolvido; zero quando não devolve nada
+}
+
+// isFluent informa se o comportamento devolve o próprio tipo do seu dono (Fluent Interface).
+func (s Signature) isFluent() bool {
+	return s.Receiver.returnedAs(s.Result)
+}
+
+// returnsTraceable informa se o primeiro valor devolvido leva a algum tipo declarado.
+func (s Signature) returnsTraceable() bool {
+	return s.Result.IsTraceable()
+}
+
+// resultIn devolve o tipo devolvido, com os parâmetros de tipo do dono trocados pelos tipos
+// passados à instância, e o Artifact onde ele se resolve.
+func (s Signature) resultIn(passed instance, written *Artifact) (Reference, *Artifact) {
+	return s.Receiver.resolve(passed, s.Result, written)
+}
+
+// allInputs percorre os parâmetros na ordem de declaração.
+func (s Signature) allInputs() iter.Seq[Input] {
+	return s.Inputs.All()
+}
+
+// owner devolve o nome do tipo dono; vazio quando é uma função isolada.
+func (s Signature) owner() string {
+	return s.Receiver.Type
+}
+
+// reachesOwnedField informa se a cadeia parte do receiver e fala diretamente com uma posse do dono.
+func (s Signature) reachesOwnedField(chain Chain, ownedFields map[string]bool) bool {
+	return s.Receiver.reachesOwnedField(chain, ownedFields)
+}
+
+// exposedInputs percorre os parâmetros que o comportamento mostra fora do pacote: todos, quando
+// ele é exportado; nenhum, quando não é.
+func (s Signature) exposedInputs() iter.Seq[Input] {
+	if !s.IsExported {
+		return slices.Values(Inputs(nil))
+	}
+	return s.Inputs.All()
+}
+
+// Receiver é o valor a quem um método é chamado, como o método o declara.
+type Receiver struct {
+	Type       string     // Nome do tipo dono; vazio quando é uma função isolada
+	Alias      string     // Nome dado ao receiver (ex: "c", "this", "self")
+	Parameters Parameters // Parâmetros de tipo como o receiver os nomeia (func (s *Stack[E]))
+}
+
+// returnedAs informa se o valor devolvido é o próprio tipo do dono (normalizado sem ponteiro).
+func (r Receiver) returnedAs(result Reference) bool {
+	return r.Type != "" && result.IsNamed() && result.Qualifier == "" && result.Name == r.Type
+}
+
+// resolve troca, no tipo dado, um parâmetro de tipo do dono pelo tipo passado à instância.
+func (r Receiver) resolve(passed instance, ref Reference, written *Artifact) (Reference, *Artifact) {
+	return passed.resolve(r.Parameters, ref, written)
+}
+
+// reachesOwnedField informa se a cadeia parte do próprio receiver e fala com uma posse sua.
+func (r Receiver) reachesOwnedField(chain Chain, ownedFields map[string]bool) bool {
+	return chain.reachesOwnedField(r.Alias, ownedFields)
+}
+
+// Body é a forma do corpo de um comportamento: o tamanho, os blocos de controle, as cadeias de
+// colaboração e, quando é só isso, o campo do dono que ele devolve ou grava.
+type Body struct {
+	Lines    int      // Linhas da declaração, da assinatura ao fim do corpo
+	Blocks   Blocks   // Blocos de controle do primeiro nível
+	Chains   Chains   // Cadeias de colaboração
+	Accessor Accessor // Preenchido quando o corpo só devolve ou só grava um campo do dono
+}
+
+// isIdle informa se o corpo não tem bloco de controle nem cadeia.
+func (b Body) isIdle() bool {
+	return len(b.Blocks)+len(b.Chains) == 0
+}
+
+// allBlocks percorre os blocos de controle do primeiro nível.
+func (b Body) allBlocks() iter.Seq[Block] {
+	return b.Blocks.All()
+}
+
+// eachChain visita cada cadeia de colaboração do corpo.
+func (b Body) eachChain(visit func(Chain)) {
+	b.Chains.Each(visit)
+}
+
+// accessing devolve o método de acesso quando o corpo inteiro devolve ou grava uma das posses dadas.
+func (b Body) accessing(ownedFields map[string]bool) (Accessor, bool) {
+	return b.Accessor, b.Accessor.touches(ownedFields)
 }
 
 // Input é um parâmetro declarado por um Behavior.
@@ -59,61 +145,74 @@ type Accessor struct {
 	Field string
 }
 
-// AllInputs percorre os parâmetros declarados por este comportamento.
-func (b Behavior) AllInputs() iter.Seq[Input] {
-	return b.Inputs.All()
+// touches informa se o método de acesso devolve ou grava uma das posses dadas.
+func (a Accessor) touches(ownedFields map[string]bool) bool {
+	return a.Kind != "" && ownedFields[a.Field]
 }
 
-// EachChain percorre todas as cadeias de colaboração deste comportamento e seus blocos internos.
+// AllInputs percorre os parâmetros declarados por este comportamento.
+func (b Behavior) AllInputs() iter.Seq[Input] {
+	return b.Signature.allInputs()
+}
+
+// ExposedInputs percorre os parâmetros que o comportamento mostra fora do pacote.
+func (b Behavior) ExposedInputs() iter.Seq[Input] {
+	return b.Signature.exposedInputs()
+}
+
+// OwnerType devolve o nome do tipo dono do método; vazio quando é uma função isolada.
+func (b Behavior) OwnerType() string {
+	return b.Signature.owner()
+}
+
+// ReachesOwnedField informa se a cadeia parte do receiver deste método e fala diretamente com
+// uma posse do seu dono (ex: c.wallet.Deduct()).
+func (b Behavior) ReachesOwnedField(chain Chain, ownedFields map[string]bool) bool {
+	return b.Signature.reachesOwnedField(chain, ownedFields)
+}
+
+// Accesses devolve o método de acesso quando o corpo inteiro devolve ou grava uma posse do dono.
+func (b Behavior) Accesses(ownedFields map[string]bool) (Accessor, bool) {
+	return b.Body.accessing(ownedFields)
+}
+
+// EachChain percorre todas as cadeias de colaboração deste comportamento.
 func (b Behavior) EachChain(visit func(Chain)) {
-	b.Chains.Each(visit)
-	b.Nested.EachChain(visit)
+	b.Body.eachChain(visit)
 }
 
 // AllBlocks percorre os blocos de controle do primeiro nível deste comportamento.
 func (b Behavior) AllBlocks() iter.Seq[Block] {
-	return b.Blocks.All()
+	return b.Body.allBlocks()
 }
 
 // AllHandlings percorre as manipulações de coleção feitas por este comportamento.
 func (b Behavior) AllHandlings() iter.Seq[Handling] {
-	return b.Handlings.All()
+	return b.Traffic.allHandlings()
 }
 
 // AllHandovers percorre os campos que este comportamento entrega a outras funções.
 func (b Behavior) AllHandovers() iter.Seq[Handover] {
-	return b.Handovers.All()
+	return b.Traffic.allHandovers()
 }
 
 // IsIdle informa se o comportamento não tem bloco de controle, cadeia nem manipulação ou entrega
 // de coleção: nada que um axioma possa julgar.
 func (b Behavior) IsIdle() bool {
-	return len(b.Blocks)+len(b.Chains)+len(b.Handlings)+len(b.Handovers) == 0
+	return b.Body.isIdle() && b.Traffic.isIdle()
 }
 
-// ReturnsTraceable informa se o primeiro valor devolvido leva a algum tipo declarado.
-func (b Behavior) ReturnsTraceable() bool {
-	return b.Result.IsTraceable()
+// isFluent informa se o método devolve o próprio tipo do seu dono (Fluent Interface).
+func (b Behavior) isFluent() bool {
+	return b.Signature.isFluent()
 }
 
-// IsFluentMethod retorna true quando o método devolve o próprio tipo do seu dono (Fluent Interface).
-func (b Behavior) IsFluentMethod() bool {
-	return b.OwnerType != "" && b.ReturnType != "" && b.OwnerType == b.ReturnType
-}
-
-// Behaviors são os comportamentos declarados em um Artifact ou aninhados em outro Behavior.
+// Behaviors são os comportamentos declarados em um Artifact.
 type Behaviors []Behavior
 
 // All percorre os comportamentos na ordem de declaração.
 func (b Behaviors) All() iter.Seq[Behavior] {
 	return slices.Values(b)
-}
-
-// EachChain percorre as cadeias de colaboração de todos os comportamentos.
-func (b Behaviors) EachChain(visit func(Chain)) {
-	for _, behavior := range b {
-		behavior.EachChain(visit)
-	}
 }
 
 // FluentMethods devolve um índice rápido dos métodos que devolvem o próprio dono.
@@ -128,6 +227,6 @@ func (b Behaviors) FluentMethods() map[string]bool {
 // returningOwner devolve apenas os métodos de Fluent Interface.
 func (b Behaviors) returningOwner() Behaviors {
 	return slices.DeleteFunc(slices.Clone(b), func(behavior Behavior) bool {
-		return !behavior.IsFluentMethod()
+		return !behavior.isFluent()
 	})
 }

@@ -9,7 +9,6 @@ import (
 
 // Breach representa o uso de uma ramificação else onde uma cláusula de guarda deveria existir.
 type Breach struct {
-	Axiom    string
 	Behavior string
 	At       artifact.Location
 }

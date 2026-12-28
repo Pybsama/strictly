@@ -34,7 +34,6 @@ func (f *findings) walkBlock(ceiling Ceiling, behaviorName string, block artifac
 	if ceiling.ExceededBy(depth) {
 		// Não reporta filhos do mesmo bloco já violado para evitar ruído de tokens
 		*f = append(*f, Breach{
-			Axiom:       Axiom,
 			Behavior:    behaviorName,
 			ActualDepth: depth,
 			MaxAllowed:  ceiling.maxDepth,
@@ -43,7 +42,7 @@ func (f *findings) walkBlock(ceiling Ceiling, behaviorName string, block artifac
 		return
 	}
 	f.walkAll(ceiling, behaviorName, block.AllChildren(), depth+1)
-	if block.ElseBranch != nil {
-		f.walkBlock(ceiling, behaviorName, *block.ElseBranch, depth)
+	if branch, found := block.Else(); found {
+		f.walkBlock(ceiling, behaviorName, branch, depth)
 	}
 }

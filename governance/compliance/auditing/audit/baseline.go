@@ -22,12 +22,12 @@ import (
 // is: a method added in one file can break a limit reported in another.
 func (s Scope) judgeChange(terms *charter.Charter) (verdict.Verdict, error) {
 	whole := s
-	whole.ChangedOnly = false
+	whole.Diff = s.Diff.whole()
 	now, err := whole.judge(terms)
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	differing := changesUnder(s.TargetPath, s.Since)
+	differing := s.Diff.under(s.TargetPath)
 	before, err := differing.violationsBefore(whole, terms)
 	if err != nil {
 		return verdict.Verdict{}, err

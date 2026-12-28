@@ -8,7 +8,6 @@ import (
 
 // Breach é um nome declarado que o Glossary recusa.
 type Breach struct {
-	Axiom  string
 	Kind   string // type, field, function ou parameter
 	Name   string
 	Word   string
@@ -36,7 +35,7 @@ func (f *findings) name(glossary Glossary, kind, name string, at artifact.Locati
 	if !refused {
 		return
 	}
-	*f = append(*f, Breach{Axiom: Axiom, Kind: kind, Name: name, Word: objection.word, Reason: objection.reason, At: at})
+	*f = append(*f, Breach{Kind: kind, Name: name, Word: objection.word, Reason: objection.reason, At: at})
 }
 
 // Detect audita os nomes que um Artifact declara: tipos, campos, funções, métodos e parâmetros.
@@ -65,7 +64,7 @@ func (f *findings) typeNames(glossary Glossary, spec artifact.TypeSpec) {
 // fieldName julga o nome de um campo; um campo embutido leva o nome do seu tipo, julgado onde
 // o tipo é declarado.
 func (f *findings) fieldName(glossary Glossary, field artifact.FieldSpec) {
-	if field.IsEmbedded {
+	if field.Kind.IsEmbedded() {
 		return
 	}
 	f.name(glossary, "field", field.Name, field.At)

@@ -7,7 +7,7 @@ import "slices"
 type census map[string][]*Artifact
 
 func (c census) record(source *Artifact) {
-	if source.Generated || source.Test {
+	if !source.counted() {
 		return
 	}
 	c[source.Package] = append(c[source.Package], source)
@@ -43,10 +43,10 @@ func (a *Artifact) methodLines(owner string) int {
 
 // linesOwnedBy devolve as linhas do comportamento quando ele é método do tipo dado.
 func (b Behavior) linesOwnedBy(owner string) int {
-	if b.OwnerType != owner {
+	if b.OwnerType() != owner {
 		return 0
 	}
-	return b.LineCount
+	return b.Body.Lines
 }
 
 // LinesOf devolve o tamanho de um tipo declarado no Artifact: as linhas da sua declaração mais

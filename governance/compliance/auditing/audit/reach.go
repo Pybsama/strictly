@@ -24,7 +24,7 @@ func assembleProject(
 	dedicated []artifact.Identity,
 	covered coverage,
 ) (*artifact.Project, []verdict.Omission, error) {
-	extent := &reach{covered: covered, modules: modules{}, visited: ledger{}, held: ledger{}}
+	extent := &reach{covered: covered, frontier: frontier{modules: modules{}, visited: ledger{}}, held: ledger{}}
 	for _, source := range inspected {
 		extent.hold(source)
 	}
@@ -96,6 +96,41 @@ func (w *worklist) pop() (string, bool) {
 	return dir, true
 }
 
+// frontier is where the reading of the Project stands: the directories still to read, the ones
+// read already, and the module each directory seen belongs to.
+type frontier struct {
+	modules modules
+	pending worklist
+	visited ledger // Directories already read in full
+}
+
+// moduleOf returns the Go module of a directory.
+func (f *frontier) moduleOf(dir string) golang.Module {
+	return f.modules.of(dir)
+}
+
+// extend queues the directory of an Artifact and every directory of the module it imports.
+func (f *frontier) extend(dir string, module golang.Module, source *artifact.Artifact) {
+	f.pending.push(dir)
+	for imported := range source.AllImports() {
+		f.pending.pushWithin(module, imported.Path)
+	}
+}
+
+// seek queues the directory of a package named by import path.
+func (f *frontier) seek(importPath string) {
+	f.modules.queue(importPath, &f.pending)
+}
+
+// next takes the next directory still to read, skipping the ones read already.
+func (f *frontier) next() (string, bool) {
+	dir, more := f.pending.pop()
+	for more && !f.visited.claim(dir) {
+		dir, more = f.pending.pop()
+	}
+	return dir, more
+}
+
 // gathered holds every Artifact that makes up the Project.
 type gathered []*artifact.Artifact
 
@@ -117,13 +152,11 @@ func (u *unread) note(path string, cause error) {
 
 // reach tracks how far into the Project an audit has read.
 type reach struct {
-	covered coverage
-	modules modules
-	visited ledger // Directories already read in full
-	held    ledger // Files already inspected
-	pending worklist
-	sources gathered
-	unread  unread
+	covered  coverage
+	frontier frontier
+	held     ledger // Files already inspected
+	sources  gathered
+	unread   unread
 }
 
 // project assembles the Project out of everything read so far.
@@ -143,31 +176,25 @@ func (r *reach) hold(source *artifact.Artifact) {
 
 // settle gives the Artifact its package identity and queues every directory it depends on.
 func (r *reach) settle(source *artifact.Artifact, dir string) {
-	module := r.modules.of(dir)
+	module := r.frontier.moduleOf(dir)
 	source.Package = module.PackageOf(dir, source.PackageName)
 	r.sources.add(source)
-	r.pending.push(dir)
-	for imported := range source.AllImports() {
-		r.pending.pushWithin(module, imported.Path)
-	}
+	r.frontier.extend(dir, module, source)
 }
 
 // seek queues the directory of a package named by import path.
 func (r *reach) seek(importPath string) {
-	r.modules.queue(importPath, &r.pending)
+	r.frontier.seek(importPath)
 }
 
 // exhaust reads pending directories until the Project holds everything the target depends on.
 func (r *reach) exhaust() {
-	for dir, more := r.pending.pop(); more; dir, more = r.pending.pop() {
+	for dir, more := r.frontier.next(); more; dir, more = r.frontier.next() {
 		r.read(dir)
 	}
 }
 
 func (r *reach) read(dir string) {
-	if !r.visited.claim(dir) {
-		return
-	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		r.unread.note(dir, err)

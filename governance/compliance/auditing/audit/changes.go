@@ -11,6 +11,34 @@ import (
 	"strings"
 )
 
+// Diff narrows an Audit to what changed since a commit: the changed files alone, or everything
+// with only the Violations the change brought.
+type Diff struct {
+	ChangedOnly bool   // Judge only the files that changed
+	NewOnly     bool   // Judge everything and report only the Violations the change brought
+	Since       string // The commit to compare with; empty for the last commit
+}
+
+// files lists the files to judge under the target, among the files the audit covers: the ones
+// that changed, or all of them.
+func (d Diff) files(covered coverage, target string) ([]string, error) {
+	if d.ChangedOnly {
+		return covered.changed(target, d.Since)
+	}
+	return covered.discover(target)
+}
+
+// whole is the Diff that judges every file, still counting the changes from the same commit.
+func (d Diff) whole() Diff {
+	d.ChangedOnly = false
+	return d
+}
+
+// under looks at the changes in the directory of the target.
+func (d Diff) under(target string) changes {
+	return changesUnder(target, d.Since)
+}
+
 // changes lists the files of a directory that differ from the last commit, as Git tells them.
 type changes struct {
 	dir   string

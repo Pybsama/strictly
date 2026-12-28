@@ -33,7 +33,7 @@ Never write Go code before creating the specification document.
 3. Write comprehensive table-driven unit tests in `detect_test.go` covering compliant cases, violations, and edge cases.
 
 ### Step 4: Wire & Verify
-1. Register the axiom in `governance/compliance/auditing/audit/docket.go`. `knowledge/embed.go` already embeds every `knowledge/<category>/*.md`, and `catalog_test.go` fails until the spec and the implementation both exist.
+1. Register the axiom in `governance/compliance/auditing/audit/docket.go`: on the `fileBench` when it judges one Artifact on its own, on the `projectBench` when it needs the Project. The `Breach` carries no axiom id: the bench records each Violation under the package's `Axiom` constant. `knowledge/embed.go` already embeds every `knowledge/<category>/*.md`, and `catalog_test.go` fails until the spec and the implementation both exist.
 2. If the axiom has parameters, read them in `governance/compliance/auditing/charter` and list in the spec only the parameters that are read.
 3. Add an end-to-end case to `governance/compliance/auditing/audit` that audits real Go source.
 4. Run `go test -race -cover ./...`, `make lint` and `make dogfood`.

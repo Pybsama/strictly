@@ -17,42 +17,46 @@ var (
 
 func field(name string, ref artifact.Reference) artifact.FieldSpec {
 	return artifact.FieldSpec{
-		Name:         name,
-		Type:         ref,
-		IsCollection: ref.Shape == artifact.ShapeCollection,
-		At:           artifact.Location{Path: "shop.go", Line: 7},
+		Name: name,
+		Type: ref,
+		At:   artifact.Location{Path: "shop.go", Line: 7},
 	}
 }
 
 func structure(name string, fields ...artifact.FieldSpec) artifact.TypeSpec {
-	return artifact.TypeSpec{Name: name, Underlying: artifact.Reference{Shape: artifact.ShapeStruct}, Fields: fields}
+	return artifact.TypeSpec{Name: name, Definition: artifact.Definition{Underlying: artifact.Reference{Shape: artifact.ShapeStruct}, Fields: fields}}
 }
 
 func defined(name string, underlying artifact.Reference) artifact.TypeSpec {
-	return artifact.TypeSpec{Name: name, Underlying: underlying}
+	return artifact.TypeSpec{Name: name, Definition: artifact.Definition{Underlying: underlying}}
 }
 
 func alias(name string, underlying artifact.Reference) artifact.TypeSpec {
-	return artifact.TypeSpec{Name: name, Underlying: underlying, IsAlias: true}
+	return artifact.TypeSpec{Name: name, Definition: artifact.Definition{Underlying: underlying, IsAlias: true}}
 }
 
 // handles builds a behavior owned by owner (empty for a function) that handles root.path once.
 func handles(owner string, kind artifact.HandlingKind, root string, path ...string) artifact.Behavior {
 	return artifact.Behavior{
 		Name:      "Work",
-		OwnerType: owner,
-		Handlings: []artifact.Handling{{
+		Signature: artifact.Signature{Receiver: artifact.Receiver{Type: owner}},
+		Traffic: artifact.Traffic{Handlings: []artifact.Handling{{
 			Kind:    kind,
 			Subject: artifact.Access{Root: artifact.Named("", root), Path: path},
 			At:      artifact.Location{Path: "shop.go", Line: 20},
-		}},
+		}}},
 	}
 }
 
 func source(types []artifact.TypeSpec, behaviors ...artifact.Behavior) *artifact.Artifact {
 	return &artifact.Artifact{
-		Path: "shop.go", Package: shop, PackageName: "shop",
-		Types: types, Behaviors: behaviors,
+		Path:        "shop.go",
+		Package:     shop,
+		PackageName: "shop",
+		Contents: artifact.Contents{
+			Types:     types,
+			Behaviors: behaviors,
+		},
 	}
 }
 
@@ -133,7 +137,7 @@ func TestDetect_DefaultLevel(t *testing.T) {
 		},
 		{
 			name:   "violation: collection promoted from an embedded struct",
-			target: source([]artifact.TypeSpec{mixedCart, structure("Basket", artifact.FieldSpec{Name: "Cart", Type: artifact.Named("", "Cart"), IsEmbedded: true}, field("note", text))}, handles("Basket", artifact.HandlingMutation, "Basket", "items")),
+			target: source([]artifact.TypeSpec{mixedCart, structure("Basket", artifact.FieldSpec{Name: "Cart", Type: artifact.Named("", "Cart"), Kind: artifact.FieldEmbedded}, field("note", text))}, handles("Basket", artifact.HandlingMutation, "Basket", "items")),
 			want:   []string{"'Cart.items' is mutated"},
 		},
 		{
@@ -214,20 +218,26 @@ func TestDetect_RestrictiveLevel(t *testing.T) {
 func TestDetect_ResolvesTypesAcrossPackages(t *testing.T) {
 	const cartPkg = "example.com/shop/cart"
 	cart := &artifact.Artifact{
-		Path: "cart/cart.go", Package: cartPkg, PackageName: "cart",
-		Types: []artifact.TypeSpec{structure("Cart", field("Owner", text), field("Items", direct))},
+		Path:        "cart/cart.go",
+		Package:     cartPkg,
+		PackageName: "cart",
+		Contents:    artifact.Contents{Types: []artifact.TypeSpec{structure("Cart", field("Owner", text), field("Items", direct))}},
 	}
 	checkout := &artifact.Artifact{
-		Path: "checkout.go", Package: shop, PackageName: "shop",
-		Imports: []artifact.Import{{Path: cartPkg}},
-		Behaviors: []artifact.Behavior{{
-			Name: "Total",
-			Handlings: []artifact.Handling{{
-				Kind:    artifact.HandlingIteration,
-				Subject: artifact.Access{Root: artifact.Named("cart", "Cart"), Path: []string{"Items"}},
-				At:      artifact.Location{Path: "checkout.go", Line: 9},
+		Path:        "checkout.go",
+		Package:     shop,
+		PackageName: "shop",
+		Contents: artifact.Contents{
+			Imports: []artifact.Import{{Path: cartPkg}},
+			Behaviors: []artifact.Behavior{{
+				Name: "Total",
+				Traffic: artifact.Traffic{Handlings: []artifact.Handling{{
+					Kind:    artifact.HandlingIteration,
+					Subject: artifact.Access{Root: artifact.Named("cart", "Cart"), Path: []string{"Items"}},
+					At:      artifact.Location{Path: "checkout.go", Line: 9},
+				}}},
 			}},
-		}},
+		},
 	}
 
 	project := artifact.Assemble([]*artifact.Artifact{cart, checkout})
@@ -265,9 +275,6 @@ func assertBreaches(t *testing.T, got []collections.Breach, want []string) {
 		t.Fatalf("got %d breach(es), want %d: %+v", len(got), len(want), guidances(got))
 	}
 	for i, fragment := range want {
-		if got[i].Axiom != collections.Axiom {
-			t.Errorf("breach %d: got axiom %q", i, got[i].Axiom)
-		}
 		if got[i].At.Line == 0 {
 			t.Errorf("breach %d: missing location", i)
 		}

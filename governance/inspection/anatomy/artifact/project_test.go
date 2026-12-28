@@ -15,23 +15,27 @@ var (
 
 func TestProject_NatureOf(t *testing.T) {
 	money := &artifact.Artifact{
-		Package: "example.com/shop/go-money", PackageName: "money",
-		Types: []artifact.TypeSpec{{Name: "Ledger", Underlying: collection}},
+		Package:     "example.com/shop/go-money",
+		PackageName: "money",
+		Contents:    artifact.Contents{Types: []artifact.TypeSpec{{Name: "Ledger", Definition: artifact.Definition{Underlying: collection}}}},
 	}
 	shop := &artifact.Artifact{
-		Package: "example.com/shop", PackageName: "shop",
-		Imports: []artifact.Import{
-			{Path: "example.com/shop/go-money"},
-			{Alias: "db", Path: "database/sql"},
-		},
-		Types: []artifact.TypeSpec{
-			{Name: "Items", Underlying: collection},
-			{Name: "Lookup", Underlying: collection, IsAlias: true},
-			{Name: "Basket", Underlying: artifact.Named("", "Items"), IsAlias: true},
-			{Name: "Wishlist", Underlying: artifact.Named("", "Items")},
-			{Name: "Cart", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "owner"}}},
-			{Name: "Special", Underlying: artifact.Named("", "Cart")},
-			{Name: "Loop", Underlying: artifact.Named("", "Loop"), IsAlias: true},
+		Package:     "example.com/shop",
+		PackageName: "shop",
+		Contents: artifact.Contents{
+			Imports: []artifact.Import{
+				{Path: "example.com/shop/go-money"},
+				{Alias: "db", Path: "database/sql"},
+			},
+			Types: []artifact.TypeSpec{
+				{Name: "Items", Definition: artifact.Definition{Underlying: collection}},
+				{Name: "Lookup", Definition: artifact.Definition{Underlying: collection, IsAlias: true}},
+				{Name: "Basket", Definition: artifact.Definition{Underlying: artifact.Named("", "Items"), IsAlias: true}},
+				{Name: "Wishlist", Definition: artifact.Definition{Underlying: artifact.Named("", "Items")}},
+				{Name: "Cart", Definition: artifact.Definition{Underlying: structured, Fields: []artifact.FieldSpec{{Name: "owner"}}}},
+				{Name: "Special", Definition: artifact.Definition{Underlying: artifact.Named("", "Cart")}},
+				{Name: "Loop", Definition: artifact.Definition{Underlying: artifact.Named("", "Loop"), IsAlias: true}},
+			},
 		},
 	}
 	project := artifact.Assemble([]*artifact.Artifact{money, shop, nil})
@@ -69,8 +73,8 @@ func TestProject_NatureOf(t *testing.T) {
 	}
 
 	special := project.NatureOf(shop, artifact.Named("", "Special"))
-	if len(special.Declaration.Spec.Fields) != 1 {
-		t.Errorf("a defined type over a struct must expose that struct's fields, got %+v", special.Declaration.Spec.Fields)
+	if len(special.Declaration.Definition.Fields) != 1 {
+		t.Errorf("a defined type over a struct must expose that struct's fields, got %+v", special.Declaration.Definition.Fields)
 	}
 	if !project.Declares(artifact.Identity{Package: "example.com/shop", Name: "Cart"}) {
 		t.Error("expected the project to declare shop.Cart")
@@ -100,30 +104,40 @@ func TestProject_LocateThroughElementsAndResults(t *testing.T) {
 	lines := artifact.CollectionOf(artifact.Named("", "Line"))
 	orders := artifact.CollectionOf(artifact.Named("", "Order"))
 	sales := &artifact.Artifact{
-		Package: "example.com/shop/sales", PackageName: "sales",
-		Types: []artifact.TypeSpec{
-			{Name: "Line", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "tags", Type: collection}}},
-			{Name: "Order", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "lines", Type: lines}}},
-			{Name: "Orders", Underlying: orders},
-			{Name: "Book", Underlying: structured, Fields: []artifact.FieldSpec{
-				{Name: "orders", Type: artifact.Named("", "Orders")},
-				{Name: "recent", Type: orders},
-			}},
-			{Name: "Clock", Underlying: artifact.Named("", "int")},
-		},
-		Behaviors: []artifact.Behavior{
-			{Name: "Latest", OwnerType: "Book", Result: artifact.Named("", "Order")},
-			{Name: "All", OwnerType: "Book", Result: artifact.Named("", "Orders")},
-			{Name: "First", OwnerType: "Orders", Result: artifact.Named("", "Order")},
-			{Name: "Today", OwnerType: "Clock", Result: artifact.Named("", "Order")},
-			{Name: "Open", Result: artifact.Named("", "Book")},
-			{Name: "Recent", Result: orders},
-			{Name: "Count", OwnerType: "Book"},
+		Package:     "example.com/shop/sales",
+		PackageName: "sales",
+		Contents: artifact.Contents{
+			Types: []artifact.TypeSpec{
+				{Name: "Line", Definition: artifact.Definition{Underlying: structured, Fields: []artifact.FieldSpec{{Name: "tags", Type: collection}}}},
+				{Name: "Order", Definition: artifact.Definition{Underlying: structured, Fields: []artifact.FieldSpec{{Name: "lines", Type: lines}}}},
+				{Name: "Orders", Definition: artifact.Definition{Underlying: orders}},
+				{
+					Name: "Book",
+					Definition: artifact.Definition{
+						Underlying: structured,
+						Fields: []artifact.FieldSpec{
+							{Name: "orders", Type: artifact.Named("", "Orders")},
+							{Name: "recent", Type: orders},
+						},
+					},
+				},
+				{Name: "Clock", Definition: artifact.Definition{Underlying: artifact.Named("", "int")}},
+			},
+			Behaviors: []artifact.Behavior{
+				{Name: "Latest", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Book"}, Result: artifact.Named("", "Order")}},
+				{Name: "All", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Book"}, Result: artifact.Named("", "Orders")}},
+				{Name: "First", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Orders"}, Result: artifact.Named("", "Order")}},
+				{Name: "Today", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Clock"}, Result: artifact.Named("", "Order")}},
+				{Name: "Open", Signature: artifact.Signature{Result: artifact.Named("", "Book")}},
+				{Name: "Recent", Signature: artifact.Signature{Result: orders}},
+				{Name: "Count", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Book"}}},
+			},
 		},
 	}
 	app := &artifact.Artifact{
-		Package: "example.com/shop/app", PackageName: "app",
-		Imports: []artifact.Import{{Path: "example.com/shop/sales"}},
+		Package:     "example.com/shop/app",
+		PackageName: "app",
+		Contents:    artifact.Contents{Imports: []artifact.Import{{Path: "example.com/shop/sales"}}},
 	}
 	project := artifact.Assemble([]*artifact.Artifact{sales, app})
 	book := artifact.Access{Root: artifact.Named("", "Book")}
@@ -174,16 +188,18 @@ func labelOf(possession artifact.Possession, found bool) string {
 func TestProject_FluentMethodsReachAcrossFilesAndImports(t *testing.T) {
 	builder := func(path, pkg, method string) *artifact.Artifact {
 		return &artifact.Artifact{
-			Path: path, Package: pkg,
-			Behaviors: []artifact.Behavior{
-				{Name: method, OwnerType: "Query", ReturnType: "Query"},
-				{Name: "Run", OwnerType: "Query", ReturnType: "Rows"},
-			},
+			Path:    path,
+			Package: pkg,
+			Contents: artifact.Contents{Behaviors: []artifact.Behavior{
+				{Name: method, Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Query"}, Result: artifact.Named("", "Query")}},
+				{Name: "Run", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Query"}, Result: artifact.Named("", "Rows")}},
+			}},
 		}
 	}
 	caller := &artifact.Artifact{
-		Path: "app/report.go", Package: "example.com/shop/app",
-		Imports: []artifact.Import{{Path: "example.com/shop/query"}},
+		Path:     "app/report.go",
+		Package:  "example.com/shop/app",
+		Contents: artifact.Contents{Imports: []artifact.Import{{Path: "example.com/shop/query"}}},
 	}
 	project := artifact.Assemble([]*artifact.Artifact{
 		caller,
@@ -208,29 +224,42 @@ func TestProject_FluentMethodsReachAcrossFilesAndImports(t *testing.T) {
 func TestProject_RelayResolvesWhatTheCalleeDoesToAHandedField(t *testing.T) {
 	items := artifact.CollectionOf(artifact.Named("", "Item"))
 	shop := &artifact.Artifact{
-		Package: "example.com/shop", PackageName: "shop",
-		Types: []artifact.TypeSpec{
-			{Name: "Items", Underlying: items},
-			{Name: "Cart", Underlying: structured, Fields: []artifact.FieldSpec{
-				{Name: "items", Type: artifact.Named("", "Items")},
-				{Name: "raw", Type: items},
-			}},
-		},
-		Behaviors: []artifact.Behavior{
-			{Name: "order", Intakes: artifact.Intakes{
-				{Position: 0, Kind: artifact.HandlingAggregation},
-				{Position: 0, Kind: artifact.HandlingMutation},
-				{Position: 0, Kind: artifact.HandlingIteration},
-				{Position: 2, Kind: artifact.HandlingIteration},
-			}},
-			{Name: "keep"},
-			{Name: "Merge", OwnerType: "Items", Intakes: artifact.Intakes{{Position: 0, Kind: artifact.HandlingIteration}}},
-			{Name: "Fill", OwnerType: "Cart", Intakes: artifact.Intakes{{Position: 1, Kind: artifact.HandlingMutation}}},
+		Package:     "example.com/shop",
+		PackageName: "shop",
+		Contents: artifact.Contents{
+			Types: []artifact.TypeSpec{
+				{Name: "Items", Definition: artifact.Definition{Underlying: items}},
+				{
+					Name: "Cart",
+					Definition: artifact.Definition{
+						Underlying: structured,
+						Fields: []artifact.FieldSpec{
+							{Name: "items", Type: artifact.Named("", "Items")},
+							{Name: "raw", Type: items},
+						},
+					},
+				},
+			},
+			Behaviors: []artifact.Behavior{
+				{
+					Name: "order",
+					Traffic: artifact.Traffic{Intakes: artifact.Intakes{
+						{Position: 0, Kind: artifact.HandlingAggregation},
+						{Position: 0, Kind: artifact.HandlingMutation},
+						{Position: 0, Kind: artifact.HandlingIteration},
+						{Position: 2, Kind: artifact.HandlingIteration},
+					}},
+				},
+				{Name: "keep"},
+				{Name: "Merge", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Items"}}, Traffic: artifact.Traffic{Intakes: artifact.Intakes{{Position: 0, Kind: artifact.HandlingIteration}}}},
+				{Name: "Fill", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Cart"}}, Traffic: artifact.Traffic{Intakes: artifact.Intakes{{Position: 1, Kind: artifact.HandlingMutation}}}},
+			},
 		},
 	}
 	app := &artifact.Artifact{
-		Package: "example.com/shop/app", PackageName: "app",
-		Imports: []artifact.Import{{Path: "example.com/shop"}},
+		Package:     "example.com/shop/app",
+		PackageName: "app",
+		Contents:    artifact.Contents{Imports: []artifact.Import{{Path: "example.com/shop"}}},
 	}
 	project := artifact.Assemble([]*artifact.Artifact{shop, app})
 
@@ -277,37 +306,53 @@ func TestProject_LocateBeyondFields(t *testing.T) {
 	orders := artifact.CollectionOf(artifact.Named("", "Order"))
 	lines := artifact.CollectionOf(artifact.Named("", "Line"))
 	sales := &artifact.Artifact{
-		Package: "example.com/shop/sales", PackageName: "sales",
-		Types: []artifact.TypeSpec{
-			{Name: "Line", Underlying: structured},
-			{Name: "Order", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "lines", Type: lines}}},
-			{Name: "Base", Underlying: structured, Fields: []artifact.FieldSpec{{Name: "orders", Type: orders}}},
-			{Name: "Book", Underlying: structured, Fields: []artifact.FieldSpec{
-				{Name: "Base", Type: artifact.Named("", "Base"), IsEmbedded: true},
-				{Name: "grid", Type: artifact.CollectionOf(orders)},
-			}},
-			{Name: "Store", Underlying: artifact.Reference{Shape: artifact.ShapeOpaque}, Methods: artifact.Methods{
-				{Name: "Book", Result: artifact.Named("", "Book")},
-			}},
-		},
-		Variables: artifact.Variables{
-			{Name: "registry", Type: orders},
-			{Name: "current", Type: artifact.Named("", "Book")},
-		},
-		Behaviors: []artifact.Behavior{
-			{Name: "Latest", OwnerType: "Base", Result: artifact.Named("", "Order")},
-			{Name: "Raw", OwnerType: "Base", Result: orders, Yields: artifact.Access{Root: artifact.Named("", "Base")}.Reaching("orders")},
-			{Name: "Again", OwnerType: "Book", Result: orders, Yields: artifact.Access{Root: artifact.Named("", "Book")}.Calling("Raw")},
-			{Name: "Loop", OwnerType: "Book", Result: orders, Yields: artifact.Access{Root: artifact.Named("", "Book")}.Calling("Loop")},
-			{Name: "Copy", OwnerType: "Book", Result: orders},
-			{Name: "All", OwnerType: "Book", Result: artifact.SequenceOf(artifact.Named("", "Order"))},
-			{Name: "Indexed", OwnerType: "Book", Result: artifact.PairsOf(artifact.Named("", "Order"))},
-			{Name: "Everything", Result: orders, Yields: artifact.Access{Root: artifact.Variable("", "registry")}},
+		Package:     "example.com/shop/sales",
+		PackageName: "sales",
+		Contents: artifact.Contents{
+			Types: []artifact.TypeSpec{
+				{Name: "Line", Definition: artifact.Definition{Underlying: structured}},
+				{Name: "Order", Definition: artifact.Definition{Underlying: structured, Fields: []artifact.FieldSpec{{Name: "lines", Type: lines}}}},
+				{Name: "Base", Definition: artifact.Definition{Underlying: structured, Fields: []artifact.FieldSpec{{Name: "orders", Type: orders}}}},
+				{
+					Name: "Book",
+					Definition: artifact.Definition{
+						Underlying: structured,
+						Fields: []artifact.FieldSpec{
+							{Name: "Base", Type: artifact.Named("", "Base"), Kind: artifact.FieldEmbedded},
+							{Name: "grid", Type: artifact.CollectionOf(orders)},
+						},
+					},
+				},
+				{
+					Name: "Store",
+					Definition: artifact.Definition{
+						Underlying: artifact.Reference{Shape: artifact.ShapeOpaque},
+						Methods: artifact.Methods{
+							{Name: "Book", Result: artifact.Named("", "Book")},
+						},
+					},
+				},
+			},
+			Variables: artifact.Variables{
+				{Name: "registry", Type: orders},
+				{Name: "current", Type: artifact.Named("", "Book")},
+			},
+			Behaviors: []artifact.Behavior{
+				{Name: "Latest", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Base"}, Result: artifact.Named("", "Order")}},
+				{Name: "Raw", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Base"}, Result: orders}, Traffic: artifact.Traffic{Yields: artifact.Access{Root: artifact.Named("", "Base")}.Reaching("orders")}},
+				{Name: "Again", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Book"}, Result: orders}, Traffic: artifact.Traffic{Yields: artifact.Access{Root: artifact.Named("", "Book")}.Calling("Raw")}},
+				{Name: "Loop", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Book"}, Result: orders}, Traffic: artifact.Traffic{Yields: artifact.Access{Root: artifact.Named("", "Book")}.Calling("Loop")}},
+				{Name: "Copy", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Book"}, Result: orders}},
+				{Name: "All", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Book"}, Result: artifact.SequenceOf(artifact.Named("", "Order"))}},
+				{Name: "Indexed", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Book"}, Result: artifact.PairsOf(artifact.Named("", "Order"))}},
+				{Name: "Everything", Signature: artifact.Signature{Result: orders}, Traffic: artifact.Traffic{Yields: artifact.Access{Root: artifact.Variable("", "registry")}}},
+			},
 		},
 	}
 	app := &artifact.Artifact{
-		Package: "example.com/shop/app", PackageName: "app",
-		Imports: []artifact.Import{{Path: "example.com/shop/sales"}},
+		Package:     "example.com/shop/app",
+		PackageName: "app",
+		Contents:    artifact.Contents{Imports: []artifact.Import{{Path: "example.com/shop/sales"}}},
 	}
 	project := artifact.Assemble([]*artifact.Artifact{sales, app})
 	book := artifact.Access{Root: artifact.Named("", "Book")}
@@ -351,17 +396,23 @@ func TestProject_RelaysFollowAParameterPassedOn(t *testing.T) {
 	call := func(name string) artifact.Access { return artifact.Access{Root: artifact.Result("", name)} }
 	items := artifact.Access{Root: artifact.Named("", "Items")}
 	shop := &artifact.Artifact{
-		Package: "example.com/shop", PackageName: "shop",
-		Types: []artifact.TypeSpec{{Name: "Items", Underlying: collection}},
-		Behaviors: []artifact.Behavior{
-			{Name: "first", Forwards: artifact.Forwards{{Position: 0, Through: call("second"), To: 1}}},
-			{
-				Name: "second", Intakes: artifact.Intakes{{Position: 1, Kind: artifact.HandlingIteration}},
-				Forwards: artifact.Forwards{{Position: 1, Through: items.Calling("Sort"), To: 0}, {Position: 0, Through: call("first"), To: 0}},
+		Package:     "example.com/shop",
+		PackageName: "shop",
+		Contents: artifact.Contents{
+			Types: []artifact.TypeSpec{{Name: "Items", Definition: artifact.Definition{Underlying: collection}}},
+			Behaviors: []artifact.Behavior{
+				{Name: "first", Traffic: artifact.Traffic{Forwards: artifact.Forwards{{Position: 0, Through: call("second"), To: 1}}}},
+				{
+					Name: "second",
+					Traffic: artifact.Traffic{
+						Intakes:  artifact.Intakes{{Position: 1, Kind: artifact.HandlingIteration}},
+						Forwards: artifact.Forwards{{Position: 1, Through: items.Calling("Sort"), To: 0}, {Position: 0, Through: call("first"), To: 0}},
+					},
+				},
+				{Name: "Sort", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Items"}}, Traffic: artifact.Traffic{Intakes: artifact.Intakes{{Position: 0, Kind: artifact.HandlingMutation}}}},
+				{Name: "spin", Traffic: artifact.Traffic{Forwards: artifact.Forwards{{Position: 0, Through: call("spin"), To: 0}}}},
+				{Name: "lost", Traffic: artifact.Traffic{Forwards: artifact.Forwards{{Position: 0, Through: call("nowhere"), To: 0}}}},
 			},
-			{Name: "Sort", OwnerType: "Items", Intakes: artifact.Intakes{{Position: 0, Kind: artifact.HandlingMutation}}},
-			{Name: "spin", Forwards: artifact.Forwards{{Position: 0, Through: call("spin"), To: 0}}},
-			{Name: "lost", Forwards: artifact.Forwards{{Position: 0, Through: call("nowhere"), To: 0}}},
 		},
 	}
 	project := artifact.Assemble([]*artifact.Artifact{shop})

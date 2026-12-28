@@ -28,7 +28,7 @@ func Establish(maxDepth int, allowFluent bool) Boundary {
 type encounter struct {
 	chain         artifact.Chain
 	hops          artifact.Hops
-	ownerAlias    string
+	behavior      artifact.Behavior
 	ownedFields   map[string]bool
 	fluentMethods map[string]bool
 }
@@ -42,7 +42,7 @@ func (b Boundary) depth(met encounter) int {
 		return 0
 	}
 	strangers := met.hops.Strangers()
-	if met.chain.ReachesOwnedField(met.ownerAlias, met.ownedFields) {
+	if met.behavior.ReachesOwnedField(met.chain, met.ownedFields) {
 		return max(strangers-1, 0)
 	}
 	return strangers

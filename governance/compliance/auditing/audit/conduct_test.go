@@ -77,7 +77,7 @@ func project(t *testing.T, files map[string]string) string {
 // conduct audits target for the collections axiom only and renders each violation as "file:line guidance".
 func conduct(t *testing.T, root, target string, axioms ...string) []string {
 	t.Helper()
-	judgment, err := audit.Conduct(audit.Scope{TargetPath: filepath.Join(root, filepath.FromSlash(target)), EnabledAxioms: axioms})
+	judgment, err := audit.Conduct(audit.Scope{TargetPath: filepath.Join(root, filepath.FromSlash(target)), Axioms: audit.Axioms{Enabled: axioms}})
 	if err != nil {
 		t.Fatalf("unexpected audit error: %v", err)
 	}
@@ -252,7 +252,7 @@ func (l *Ledger) Deep(line string) bool {
 	})
 
 	audited := func(target string) []string {
-		judgment, err := audit.Conduct(audit.Scope{TargetPath: filepath.Join(root, filepath.FromSlash(target)), EnabledAxioms: []string{trust.Axiom}})
+		judgment, err := audit.Conduct(audit.Scope{TargetPath: filepath.Join(root, filepath.FromSlash(target)), Axioms: audit.Axioms{Enabled: []string{trust.Axiom}}})
 		if err != nil {
 			t.Fatalf("unexpected audit error: %v", err)
 		}

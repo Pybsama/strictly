@@ -9,19 +9,21 @@ import (
 )
 
 func structOf(name string, fields ...string) artifact.TypeSpec {
-	spec := artifact.TypeSpec{Name: name, Underlying: artifact.Reference{Shape: artifact.ShapeStruct}}
+	spec := artifact.TypeSpec{Name: name, Definition: artifact.Definition{Underlying: artifact.Reference{Shape: artifact.ShapeStruct}}}
 	for _, field := range fields {
-		spec.Fields = append(spec.Fields, artifact.FieldSpec{Name: field})
+		spec.Definition.Fields = append(spec.Definition.Fields, artifact.FieldSpec{Name: field})
 	}
 	return spec
 }
 
 func TestDetect(t *testing.T) {
-	target := &artifact.Artifact{Types: artifact.Types{
-		structOf("Pair", "left", "right"),
-		structOf("Triple", "a", "b", "c"),
-		{Name: "Items", Underlying: artifact.CollectionOf(artifact.Named("", "Item"))},
-	}}
+	target := &artifact.Artifact{
+		Contents: artifact.Contents{Types: artifact.Types{
+			structOf("Pair", "left", "right"),
+			structOf("Triple", "a", "b", "c"),
+			{Name: "Items", Definition: artifact.Definition{Underlying: artifact.CollectionOf(artifact.Named("", "Item"))}},
+		}},
+	}
 
 	found := state.Detect(state.Allow(0), target)
 	if len(found) != 1 || found[0].Type != "Triple" || !strings.Contains(found[0].Guidance(), "holds 3 instance variables (max 2)") {

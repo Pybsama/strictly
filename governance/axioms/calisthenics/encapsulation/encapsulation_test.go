@@ -11,12 +11,14 @@ import (
 func TestDetect(t *testing.T) {
 	target := &artifact.Artifact{
 		Package: "example.com/shop",
-		Types:   artifact.Types{{Name: "Cart", Fields: artifact.Fields{{Name: "owner"}}}},
-		Behaviors: artifact.Behaviors{
-			{Name: "Owner", OwnerType: "Cart", Accessor: artifact.Accessor{Kind: artifact.AccessorGetter, Field: "owner"}},
-			{Name: "SetOwner", OwnerType: "Cart", Accessor: artifact.Accessor{Kind: artifact.AccessorSetter, Field: "owner"}},
-			{Name: "Method", OwnerType: "Cart", Accessor: artifact.Accessor{Kind: artifact.AccessorGetter, Field: "Total"}},
-			{Name: "Total", OwnerType: "Cart"},
+		Contents: artifact.Contents{
+			Types: artifact.Types{{Name: "Cart", Definition: artifact.Definition{Fields: artifact.Fields{{Name: "owner"}}}}},
+			Behaviors: artifact.Behaviors{
+				{Name: "Owner", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Cart"}}, Body: artifact.Body{Accessor: artifact.Accessor{Kind: artifact.AccessorGetter, Field: "owner"}}},
+				{Name: "SetOwner", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Cart"}}, Body: artifact.Body{Accessor: artifact.Accessor{Kind: artifact.AccessorSetter, Field: "owner"}}},
+				{Name: "Method", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Cart"}}, Body: artifact.Body{Accessor: artifact.Accessor{Kind: artifact.AccessorGetter, Field: "Total"}}},
+				{Name: "Total", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Cart"}}},
+			},
 		},
 	}
 	found := encapsulation.Detect(nil, target)

@@ -62,9 +62,9 @@ func (c Chain) Expression() string {
 	return c.Steps.after(c.Initiator)
 }
 
-// ReachesOwnedField verifica se o próprio dono (receiver/this) fala diretamente
+// reachesOwnedField verifica se o próprio dono (receiver/this) fala diretamente
 // com uma posse sua (ex: c.wallet.Deduct()).
-func (c Chain) ReachesOwnedField(ownerAlias string, ownedFields map[string]bool) bool {
+func (c Chain) reachesOwnedField(ownerAlias string, ownedFields map[string]bool) bool {
 	if ownerAlias == "" || c.Initiator != ownerAlias || len(c.Steps) < 2 {
 		return false
 	}

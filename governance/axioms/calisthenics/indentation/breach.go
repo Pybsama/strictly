@@ -10,7 +10,6 @@ import (
 
 // Breach representa um comportamento que se transformou em código "flecha" (arrow code).
 type Breach struct {
-	Axiom       string
 	Behavior    string
 	ActualDepth int
 	MaxAllowed  int

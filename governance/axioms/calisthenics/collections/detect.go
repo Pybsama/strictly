@@ -28,7 +28,7 @@ func Detect(custody Custody, project *artifact.Project, target *artifact.Artifac
 }
 
 func (c Custody) misplacedIn(project *artifact.Project, target *artifact.Artifact, behavior artifact.Behavior) []Breach {
-	performer := artifact.Identity{Package: target.Package, Name: behavior.OwnerType}
+	performer := artifact.Identity{Package: target.Package, Name: behavior.OwnerType()}
 
 	var breaches []Breach
 	for handling := range behavior.AllHandlings() {

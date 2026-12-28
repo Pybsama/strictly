@@ -29,9 +29,9 @@ func (i Identity) String() string {
 
 // Declaration é um tipo declarado no Project, junto do Artifact que o declara.
 type Declaration struct {
-	Identity Identity
-	Spec     TypeSpec
-	source   *Artifact
+	Identity   Identity
+	Definition Definition
+	source     *Artifact
 }
 
 // IsDeclared informa se há um tipo declarado, e não o valor zero.
@@ -41,27 +41,27 @@ func (d Declaration) IsDeclared() bool {
 
 // field devolve a posse direta do tipo declarado com o nome dado.
 func (d Declaration) field(name string) (FieldSpec, bool) {
-	return d.Spec.Field(name)
+	return d.Definition.field(name)
 }
 
 // fieldNames devolve um índice rápido das posses diretas do tipo declarado.
 func (d Declaration) fieldNames() map[string]bool {
-	return d.Spec.FieldNames()
+	return d.Definition.fieldNames()
 }
 
 // embedsAny informa se algum campo embutido do tipo satisfaz a condição.
 func (d Declaration) embedsAny(matches func(FieldSpec) bool) bool {
-	return d.Spec.EmbedsAny(matches)
+	return d.Definition.embedsAny(matches)
 }
 
 // parameters devolve os parâmetros de tipo do tipo declarado.
 func (d Declaration) parameters() Parameters {
-	return d.Spec.Parameters
+	return d.Definition.Parameters
 }
 
 // fields devolve as posses diretas do tipo declarado.
 func (d Declaration) fields() Fields {
-	return d.Spec.Fields
+	return d.Definition.Fields
 }
 
 // name devolve o nome do tipo declarado.
@@ -76,17 +76,17 @@ func (d Declaration) importPath() string {
 
 // underlying devolve a forma do tipo subjacente.
 func (d Declaration) underlying() Reference {
-	return d.Spec.Underlying
+	return d.Definition.Underlying
 }
 
 // isAlias informa se a declaração é um alias transparente.
 func (d Declaration) isAlias() bool {
-	return d.Spec.IsAlias
+	return d.Definition.IsAlias
 }
 
 // adopting devolve a declaração com os campos de outra (ex: type Special Cart).
 func (d Declaration) adopting(inner Declaration) Declaration {
-	d.Spec.Fields = inner.fields()
+	d.Definition = d.Definition.adopting(inner.Definition)
 	d.source = inner.source
 	return d
 }
@@ -122,7 +122,7 @@ func (n Nature) typeOfPossession(reached Possession) (*Artifact, Reference) {
 // typeOfResult devolve o Artifact onde o tipo devolvido por um método desta natureza se resolve
 // e esse tipo, com os parâmetros de tipo trocados pelos tipos passados.
 func (n Nature) typeOfResult(returned deed) (*Artifact, Reference) {
-	result, written := n.instance.resolve(returned.parameters, returned.result, returned.written)
+	result, written := returned.resultIn(n.instance)
 	return written, result
 }
 
@@ -239,7 +239,7 @@ func (d declarations) record(source *Artifact, spec TypeSpec) {
 	if _, taken := d[id]; taken {
 		return
 	}
-	d[id] = Declaration{Identity: id, Spec: spec, source: source}
+	d[id] = Declaration{Identity: id, Definition: spec.Definition, source: source}
 }
 
 type packageNames map[string]string
@@ -281,58 +281,66 @@ type routine struct {
 
 // performedBy identifica a função ou o método que um Behavior de um Artifact declara.
 func performedBy(source *Artifact, behavior Behavior) routine {
-	return routine{Owner: Identity{Package: source.Package, Name: behavior.OwnerType}, Name: behavior.Name}
+	return routine{Owner: Identity{Package: source.Package, Name: behavior.OwnerType()}, Name: behavior.Name}
 }
 
-// deed é o que o Project sabe de uma função ou método: o que devolve, o que faz com os
-// próprios parâmetros e o Artifact onde foi escrito.
+// deed é o que o Project sabe de uma função ou método: a assinatura, o que faz com coleções e o
+// Artifact onde foi escrito.
 type deed struct {
-	written    *Artifact
-	result     Reference
-	parameters Parameters // Parâmetros de tipo do dono, como o método os nomeia
-	yields     Access
-	intakes    Intakes
-	forwards   Forwards
+	written   *Artifact
+	signature Signature
+	traffic   Traffic
 }
 
 // handles devolve as manipulações que a função aplica ao parâmetro da posição dada.
 func (d deed) handles(position int) []HandlingKind {
-	return d.intakes.At(position)
+	return d.traffic.handles(position)
 }
 
 // passesOn percorre os repasses que a função faz do parâmetro da posição dada.
 func (d deed) passesOn(position int) iter.Seq[Forward] {
-	return d.forwards.From(position)
+	return d.traffic.passesOn(position)
 }
 
 // returnsTraceable informa se o que a função devolve leva a algum tipo declarado.
 func (d deed) returnsTraceable() bool {
-	return d.result.IsTraceable()
+	return d.signature.returnsTraceable()
+}
+
+// returning devolve o tipo que a função devolve, como foi escrito, e o Artifact onde ele se resolve.
+func (d deed) returning() (*Artifact, Reference) {
+	return d.written, d.signature.Result
+}
+
+// resultIn devolve o tipo que a função devolve a uma instância de um tipo genérico, com os
+// parâmetros de tipo trocados pelos tipos passados, e o Artifact onde ele se resolve.
+func (d deed) resultIn(passed instance) (Reference, *Artifact) {
+	return d.signature.resultIn(passed, d.written)
+}
+
+// yielded devolve o campo ou a variável que a função devolve como está e o Artifact onde ela foi escrita.
+func (d deed) yielded() (*Artifact, Access) {
+	return d.written, d.traffic.Yields
 }
 
 type deeds map[routine]deed
 
 func (d deeds) record(source *Artifact) {
 	for behavior := range source.AllBehaviors() {
-		d[performedBy(source, behavior)] = deed{
-			written:    source,
-			result:     behavior.Result,
-			parameters: behavior.OwnerParameters,
-			yields:     behavior.Yields,
-			intakes:    behavior.Intakes,
-			forwards:   behavior.Forwards,
-		}
+		d[performedBy(source, behavior)] = deed{written: source, signature: behavior.Signature, traffic: behavior.Traffic}
 	}
 	for spec := range source.AllTypes() {
 		d.recordInterface(source, spec)
 	}
 }
 
-// recordInterface registra os métodos que uma interface declara: deles só se sabe o que devolvem.
+// recordInterface registra os métodos que uma interface declara: deles só se sabe o que devolvem,
+// escrito com os parâmetros de tipo da própria interface.
 func (d deeds) recordInterface(source *Artifact, spec TypeSpec) {
 	owner := Identity{Package: source.Package, Name: spec.Name}
+	receiver := spec.asReceiver()
 	for method := range spec.AllMethods() {
-		d[routine{Owner: owner, Name: method.Name}] = deed{written: source, result: method.Result, parameters: spec.Parameters}
+		d[routine{Owner: owner, Name: method.Name}] = deed{written: source, signature: Signature{Receiver: receiver, Result: method.Result}}
 	}
 }
 
@@ -360,15 +368,48 @@ func (b behaved) record(source *Artifact) {
 	}
 }
 
+// repertoire é o que o Project sabe do código que executa: o que cada função ou método faz, quais
+// tipos declaram métodos e, por pacote, quais métodos são de Fluent Interface.
+type repertoire struct {
+	deeds   deeds
+	behaved behaved
+	fluent  fluency
+}
+
+func (r repertoire) record(source *Artifact) {
+	r.deeds.record(source)
+	r.behaved.record(source)
+	r.fluent.record(source)
+}
+
+// deedOf devolve o que o Project sabe da função ou do método identificado.
+func (r repertoire) deedOf(called routine) (deed, bool) {
+	known, found := r.deeds[called]
+	return known, found
+}
+
+// declaresMethods informa se o tipo identificado declara algum método.
+func (r repertoire) declaresMethods(id Identity) bool {
+	return r.behaved[id]
+}
+
+// fluentFor devolve os métodos de Fluent Interface que o Artifact pode encadear: os do seu próprio
+// pacote, em qualquer arquivo, e os dos pacotes do Project que ele importa.
+func (r repertoire) fluentFor(within *Artifact) map[string]bool {
+	fluent := r.fluent.within(within.Package)
+	for imported := range within.AllImports() {
+		maps.Copy(fluent, r.fluent[imported.Path])
+	}
+	return fluent
+}
+
 // Project é o corpo de código que uma auditoria pode consultar para entender o seu alvo.
 // Ele termina onde começam as bibliotecas externas: tipos de fora não são resolvidos.
 type Project struct {
 	declarations declarations
 	packages     packageNames
-	fluent       fluency
-	deeds        deeds
+	repertoire   repertoire
 	variables    variables
-	behaved      behaved
 	census       census
 }
 
@@ -377,10 +418,8 @@ func Assemble(artifacts []*Artifact) *Project {
 	project := &Project{
 		declarations: declarations{},
 		packages:     packageNames{},
-		fluent:       fluency{},
-		deeds:        deeds{},
+		repertoire:   repertoire{deeds: deeds{}, behaved: behaved{}, fluent: fluency{}},
 		variables:    variables{},
-		behaved:      behaved{},
 		census:       census{},
 	}
 	for _, source := range artifacts {
@@ -394,10 +433,8 @@ func (p *Project) admit(source *Artifact) {
 		return
 	}
 	p.packages.record(source)
-	p.fluent.record(source)
-	p.deeds.record(source)
+	p.repertoire.record(source)
 	p.variables.record(source)
-	p.behaved.record(source)
 	p.census.record(source)
 	for spec := range source.AllTypes() {
 		p.declarations.record(source, spec)
@@ -420,11 +457,7 @@ func (p *Project) FieldsOwnedBy(within *Artifact, typeName string) map[string]bo
 // FluentMethods devolve os métodos de Fluent Interface que o Artifact pode encadear:
 // os do seu próprio pacote, em qualquer arquivo, e os dos pacotes do Project que ele importa.
 func (p *Project) FluentMethods(within *Artifact) map[string]bool {
-	fluent := p.fluent.within(within.Package)
-	for imported := range within.AllImports() {
-		maps.Copy(fluent, p.fluent[imported.Path])
-	}
-	return fluent
+	return p.repertoire.fluentFor(within)
 }
 
 // NatureOf resolve uma Reference escrita em um Artifact, atravessando alias e tipos definidos.
@@ -435,11 +468,11 @@ func (p *Project) NatureOf(within *Artifact, ref Reference) Nature {
 // Possessions devolve os campos de um tipo declarado no Artifact, já com a natureza resolvida.
 func (p *Project) Possessions(within *Artifact, spec TypeSpec) []Possession {
 	owner := Declaration{
-		Identity: Identity{Package: within.Package, Name: spec.Name},
-		Spec:     spec,
-		source:   within,
+		Identity:   Identity{Package: within.Package, Name: spec.Name},
+		Definition: spec.Definition,
+		source:     within,
 	}
-	possessions := make([]Possession, 0, len(spec.Fields))
+	possessions := make([]Possession, 0, spec.FieldCount())
 	for field := range spec.AllFields() {
 		possessions = append(possessions, Possession{
 			Owner:  owner,
@@ -502,8 +535,9 @@ func (p *Project) variableNamed(within *Artifact, root Reference) (variable, boo
 
 // yieldOf localiza o campo ou a variável que uma função ou método devolve como está.
 func (p *Project) yieldOf(called routine, depth int) (Possession, bool) {
-	known := p.deeds[called]
-	return p.locate(known.written, known.yields, depth+1)
+	known, _ := p.repertoire.deedOf(called)
+	written, yielded := known.yielded()
+	return p.locate(written, yielded, depth+1)
 }
 
 // Relay é uma manipulação aplicada a um campo depois de entregue a outra função: o que foi
@@ -537,7 +571,7 @@ func (p *Project) Relays(within *Artifact, handover Handover) []Relay {
 
 // relaysOf reúne o que uma função faz com um parâmetro e o que fazem as funções às quais ela o repassa.
 func (p *Project) relaysOf(called routine, position, depth int) []Relay {
-	known := p.deeds[called]
+	known, _ := p.repertoire.deedOf(called)
 	kinds := known.handles(position)
 	relays := make([]Relay, 0, len(kinds))
 	for _, kind := range kinds {
@@ -595,7 +629,7 @@ func (p *Project) methodOf(holder Nature, name string) (routine, bool) {
 
 func (p *Project) methodAmong(owner Declaration, name string, depth int) (routine, bool) {
 	own := routine{Owner: owner.Identity, Name: name}
-	if _, declared := p.deeds[own]; declared {
+	if _, declared := p.repertoire.deedOf(own); declared {
 		return own, true
 	}
 	if depth >= resolutionDepth {
@@ -617,7 +651,7 @@ func (p *Project) promotedMethod(owner Declaration, candidates Fields, name stri
 
 func (p *Project) methodEmbeddedIn(owner Declaration, embedded FieldSpec, name string, depth int) (routine, bool) {
 	inner := p.NatureOf(owner.source, embedded.Type)
-	if !embedded.IsEmbedded || !inner.IsDeclared() {
+	if !embedded.Kind.IsEmbedded() || !inner.IsDeclared() {
 		return routine{}, false
 	}
 	return p.methodAmong(inner.Declaration, name, depth+1)
@@ -688,7 +722,7 @@ func (p *Project) heldBy(holder Nature, held Reference) (Nature, bool) {
 // tipo embutido ou o declarado por uma interface.
 func (p *Project) resultOf(holder Nature, method string) (Nature, bool) {
 	called, found := p.methodOf(holder, method)
-	returned := p.deeds[called]
+	returned, _ := p.repertoire.deedOf(called)
 	if !found || !returned.returnsTraceable() {
 		return Nature{}, false
 	}
@@ -729,7 +763,7 @@ func (p *Project) promotedAmong(owner Declaration, candidates Fields, name strin
 }
 
 func (p *Project) promotedField(owner Declaration, embedded FieldSpec, name string, depth int) (Declaration, FieldSpec, bool) {
-	if !embedded.IsEmbedded {
+	if !embedded.Kind.IsEmbedded() {
 		return Declaration{}, FieldSpec{}, false
 	}
 	inner := p.NatureOf(owner.source, embedded.Type)
@@ -764,11 +798,12 @@ func (p *Project) natureOfResult(within *Artifact, ref Reference, depth int) Nat
 		return Nature{Shape: ShapeOpaque}
 	}
 	pkg, _ := p.packageBehind(within, ref.Qualifier)
-	returned, found := p.deeds[routine{Owner: Identity{Package: pkg}, Name: ref.Name}]
+	returned, found := p.repertoire.deedOf(routine{Owner: Identity{Package: pkg}, Name: ref.Name})
 	if !found {
 		return p.natureOf(within, Named(ref.Qualifier, ref.Name), depth+1)
 	}
-	return p.natureOf(returned.written, returned.result, depth+1)
+	written, result := returned.returning()
+	return p.natureOf(written, result, depth+1)
 }
 
 // natureOfVariable resolve o tipo de uma variável de pacote.

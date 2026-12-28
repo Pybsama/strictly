@@ -185,27 +185,29 @@ func surveyScope(fset *token.FileSet, path string, file *ast.File, packages map[
 	for _, imported := range extractImports(file) {
 		kits.admit(imported)
 	}
-	survey := &witness{fset: fset, path: path, known: scopes{frame{}}, packages: packages, toolkits: kits, surveying: true}
+	globals := frame{}
+	survey := &witness{
+		locator:   locator{fset: fset, path: path},
+		names:     lexicon{known: scopes{globals}, packages: packages, toolkits: kits},
+		variables: &declared{},
+	}
 	for _, decl := range file.Decls {
 		survey.admitDeclaration(decl)
 	}
 	return scope{
-		globals:   survey.known[0],
+		globals:   globals,
 		packages:  packages,
 		toolkits:  kits,
-		variables: artifact.Variables(survey.variables),
+		variables: artifact.Variables(*survey.variables),
 	}
 }
 
-// observed is what a function does with collections: to fields, to its own parameters,
-// and by handing fields over to other functions.
+// observed is what a function does with collections (to fields, to its own parameters, by
+// handing fields over to other functions and by returning them as they are) and the types the
+// variables its chains start at were given.
 type observed struct {
-	handlings artifact.Handlings
-	intakes   artifact.Intakes
-	handovers artifact.Handovers
-	forwards  artifact.Forwards
-	yields    artifact.Access
-	origins   origins
+	traffic artifact.Traffic
+	origins origins
 }
 
 // observe reports every collection-style operation of a function.
@@ -220,25 +222,21 @@ func (s scope) observe(fset *token.FileSet, path string, function *ast.FuncDecl)
 // that declares them gives its receiver, parameters and results; the initializer of a
 // package-level variable has none.
 func (s scope) witnessing(fset *token.FileSet, path string, function *ast.FuncDecl, nodes ...ast.Node) observed {
+	seen := origins{}
 	w := &witness{
-		fset: fset, path: path,
-		known:    scopes{s.globals.clone(), frame{}},
-		packages: s.packages,
-		toolkits: s.toolkits,
-		origins:  origins{},
+		locator: locator{fset: fset, path: path},
+		names: lexicon{
+			known:    scopes{s.globals.clone(), frame{}},
+			packages: s.packages,
+			toolkits: s.toolkits,
+			origins:  seen,
+		},
 	}
 	w.admitSignature(function)
 	for _, node := range nodes {
 		ast.Inspect(node, w.visit)
 	}
-	return observed{
-		handlings: artifact.Handlings(w.handlings),
-		intakes:   artifact.Intakes(w.intakes),
-		handovers: artifact.Handovers(w.handovers),
-		forwards:  artifact.Forwards(w.forwards),
-		yields:    w.yields,
-		origins:   w.origins,
-	}
+	return observed{traffic: w.traffic(), origins: seen}
 }
 
 // admitSignature declares what a function declaration brings into scope.
@@ -246,57 +244,137 @@ func (w *witness) admitSignature(function *ast.FuncDecl) {
 	if function == nil {
 		return
 	}
-	w.admitFields(function.Recv)
-	w.admitParameters(function.Type.Params)
-	w.admitFields(function.Type.Results)
+	w.names.admitFields(function.Recv)
+	w.names.admitParameters(function.Type.Params)
+	w.names.admitFields(function.Type.Results)
 }
 
 // witness walks one function body in source order, following simple aliases,
 // and records the mutations, iterations and aggregations applied to fields.
 type witness struct {
-	fset      *token.FileSet
-	path      string
-	known     scopes
-	walked    nesting
-	packages  map[string]bool // Local names of the imported packages
-	toolkits  toolkits
+	locator   locator
+	names     lexicon
+	record    transcript
+	variables *declared // The package-level variables, while surveying the declarations of a file; nil in a function
+	closures  int       // Function literals currently open; their returns are not the function's
+}
+
+// surveying reports whether the witness walks the package-level declarations of a file, where a
+// var is a package variable.
+func (w *witness) surveying() bool {
+	return w.variables != nil
+}
+
+// traffic is everything the witness saw the function do with collections.
+func (w *witness) traffic() artifact.Traffic {
+	return w.record.traffic()
+}
+
+// locator tells where a position of the file being read lies.
+type locator struct {
+	fset *token.FileSet
+	path string
+}
+
+func (l locator) at(pos token.Pos) artifact.Location {
+	if l.fset == nil {
+		return artifact.Location{}
+	}
+	position := l.fset.Position(pos)
+	return artifact.Location{Path: l.path, Line: position.Line, Column: position.Column}
+}
+
+// lexicon is what every name stands for at the point of a function being walked: the lexical
+// scopes open there, the imported packages with their toolkits, and what each expression stood
+// for where it was written.
+type lexicon struct {
+	known    scopes
+	walked   nesting
+	packages map[string]bool // Local names of the imported packages
+	toolkits toolkits
+	origins  origins // What each name, call and literal stands for where it is written; nil while surveying
+}
+
+// held returns what a name stands for; the zero binding when nothing declares it.
+func (l *lexicon) held(name string) binding {
+	return l.known.held(name)
+}
+
+// declare introduces a name in the innermost scope.
+func (l *lexicon) declare(name string, held binding) {
+	l.known.declare(name, held)
+}
+
+// transcript is the Traffic observed in one function, as it is recorded.
+type transcript struct {
 	handlings testimony
 	intakes   absorbed
 	handovers delivered
 	forwards  passed
 	yields    artifact.Access
-	variables declared
-	origins   origins // What each name, call and literal stands for where it is written
-	surveying bool    // Walking the package-level declarations, where a var is a package variable
-	closures  int     // Function literals currently open; their returns are not the function's
+}
+
+func (t *transcript) note(handling artifact.Handling) {
+	t.handlings.record(handling)
+}
+
+func (t *transcript) absorb(intake artifact.Intake) {
+	t.intakes.record(intake)
+}
+
+func (t *transcript) deliver(handover artifact.Handover) {
+	t.handovers.record(handover)
+}
+
+func (t *transcript) forward(forward artifact.Forward) {
+	t.forwards.record(forward)
+}
+
+// yield records the field or package variable a function returns as it is. The first such
+// return is the one remembered; anything else returned yields nothing.
+func (t *transcript) yield(returned artifact.Access) {
+	if t.yields.IsSubject() || !returned.IsSubject() {
+		return
+	}
+	t.yields = returned
+}
+
+func (t *transcript) traffic() artifact.Traffic {
+	return artifact.Traffic{
+		Handlings: artifact.Handlings(t.handlings),
+		Handovers: artifact.Handovers(t.handovers),
+		Intakes:   artifact.Intakes(t.intakes),
+		Forwards:  artifact.Forwards(t.forwards),
+		Yields:    t.yields,
+	}
 }
 
 // visit keeps the lexical scopes in step with the walk: ast.Inspect announces the end of a node
 // with nil, which is when the scope that node opened is closed.
 func (w *witness) visit(node ast.Node) bool {
 	if node == nil {
-		w.leave()
+		w.names.leave()
 		return false
 	}
-	w.enter(node)
+	w.names.enter(node)
 	if w.observe(node) {
 		return true
 	}
-	w.leave()
+	w.names.leave()
 	return false
 }
 
-func (w *witness) enter(node ast.Node) {
+func (l *lexicon) enter(node ast.Node) {
 	opened := opensScope(node)
-	w.walked.push(opened)
+	l.walked.push(opened)
 	if opened {
-		w.known = w.known.opened()
+		l.known = l.known.opened()
 	}
 }
 
-func (w *witness) leave() {
-	if w.walked.pop() {
-		w.known = w.known.closed()
+func (l *lexicon) leave() {
+	if l.walked.pop() {
+		l.known = l.known.closed()
 	}
 }
 
@@ -333,34 +411,34 @@ func (w *witness) observe(node ast.Node) bool {
 		w.enclose(n)
 		return false
 	case *ast.Ident, *ast.CompositeLit, *ast.TypeAssertExpr:
-		w.mark(n.(ast.Expr))
+		w.names.mark(n.(ast.Expr))
 	}
 	return true
 }
 
 // mark remembers what an expression stands for at this point of the function, so that a chain
 // that starts at it knows the type its first hop is asked of.
-func (w *witness) mark(expr ast.Expr) {
-	if w.origins == nil {
+func (l *lexicon) mark(expr ast.Expr) {
+	if l.origins == nil {
 		return
 	}
-	if stood, known := w.standsFor(expr); known {
-		w.origins.note(expr, stood)
+	if stood, known := l.standsFor(expr); known {
+		l.origins.note(expr, stood)
 	}
 }
 
-func (w *witness) standsFor(expr ast.Expr) (artifact.Access, bool) {
+func (l *lexicon) standsFor(expr ast.Expr) (artifact.Access, bool) {
 	if literal, isLiteral := expr.(*ast.CompositeLit); isLiteral {
 		built, known := constructedType(literal)
 		return artifact.Access{Root: built}, known
 	}
-	return w.access(expr)
+	return l.access(expr)
 }
 
 // enclose walks a function literal as part of the function that holds it, except for its
 // returns, which are the literal's own.
 func (w *witness) enclose(literal *ast.FuncLit) {
-	w.admitFields(literal.Type.Params)
+	w.names.admitFields(literal.Type.Params)
 	w.closures++
 	ast.Inspect(literal.Body, w.visit)
 	w.closures--
@@ -369,30 +447,22 @@ func (w *witness) enclose(literal *ast.FuncLit) {
 // yield records the field or package variable a function returns as it is. The first such
 // return is the one remembered; a returned copy resolves to nothing and yields nothing.
 func (w *witness) yield(stmt *ast.ReturnStmt) {
-	if w.closures > 0 || len(stmt.Results) == 0 || w.yields.IsSubject() {
+	if w.closures > 0 || len(stmt.Results) == 0 {
 		return
 	}
-	if returned, known := w.access(stmt.Results[0]); known && returned.IsSubject() {
-		w.yields = returned
+	if returned, known := w.names.access(stmt.Results[0]); known {
+		w.record.yield(returned)
 	}
 }
 
 func (w *witness) note(kind artifact.HandlingKind, subject artifact.Access, pos token.Pos) {
-	w.handlings.record(artifact.Handling{Kind: kind, Subject: subject, At: w.at(pos)})
-}
-
-func (w *witness) at(pos token.Pos) artifact.Location {
-	if w.fset == nil {
-		return artifact.Location{}
-	}
-	position := w.fset.Position(pos)
-	return artifact.Location{Path: w.path, Line: position.Line, Column: position.Column}
+	w.record.note(artifact.Handling{Kind: kind, Subject: subject, At: w.locator.at(pos)})
 }
 
 // handle records an operation applied to an expression, when the expression is a field or a
 // parameter of the function. It reports whether there was something to record.
 func (w *witness) handle(kind artifact.HandlingKind, expr ast.Expr, pos token.Pos) bool {
-	if subject, found := w.subject(expr); found {
+	if subject, found := w.names.subject(expr); found {
 		w.note(kind, subject, pos)
 		return true
 	}
@@ -402,58 +472,58 @@ func (w *witness) handle(kind artifact.HandlingKind, expr ast.Expr, pos token.Po
 // absorb records an operation applied to a parameter itself, through slicing, pointers and
 // aliases. The caller that passes a field in that position is the one that answers for it.
 func (w *witness) absorb(kind artifact.HandlingKind, expr ast.Expr) bool {
-	argument := w.argument(expr)
+	argument := w.names.argument(expr)
 	if argument == 0 {
 		return false
 	}
-	w.intakes.record(artifact.Intake{Position: argument - 1, Kind: kind})
+	w.record.absorb(artifact.Intake{Position: argument - 1, Kind: kind})
 	return true
 }
 
 // argument returns the 1-based position of the parameter an expression stands for, or 0.
-func (w *witness) argument(expr ast.Expr) int {
+func (l *lexicon) argument(expr ast.Expr) int {
 	name, isName := unwrapped(expr).(*ast.Ident)
 	if !isName {
 		return 0
 	}
-	return w.known.held(name.Name).argument
+	return l.known.held(name.Name).argument
 }
 
 // --- Variables: what each name stands for ---
 
-func (w *witness) admitFields(list *ast.FieldList) {
+func (l *lexicon) admitFields(list *ast.FieldList) {
 	if list == nil {
 		return
 	}
 	for _, field := range list.List {
-		w.admitField(field)
+		l.admitField(field)
 	}
 }
 
 // admitParameters declares the parameters of the function, each with its position.
 // A parameter without a name still takes a position.
-func (w *witness) admitParameters(list *ast.FieldList) {
+func (l *lexicon) admitParameters(list *ast.FieldList) {
 	position := 0
 	for _, field := range list.List {
-		position = w.admitParameter(field, position)
+		position = l.admitParameter(field, position)
 	}
 }
 
 // admitParameter declares the names of one parameter declaration (a, b T) and returns the
 // position after them.
-func (w *witness) admitParameter(field *ast.Field, position int) int {
+func (l *lexicon) admitParameter(field *ast.Field, position int) int {
 	held := declaredAs(field.Type)
 	for offset, name := range field.Names {
 		held.argument = position + offset + 1
-		w.known.declare(name.Name, held)
+		l.known.declare(name.Name, held)
 	}
 	return position + max(len(field.Names), 1)
 }
 
-func (w *witness) admitField(field *ast.Field) {
+func (l *lexicon) admitField(field *ast.Field) {
 	held := declaredAs(field.Type)
 	for _, name := range field.Names {
-		w.known.declare(name.Name, held)
+		l.known.declare(name.Name, held)
 	}
 }
 
@@ -487,14 +557,14 @@ func (w *witness) admitVariables(spec *ast.ValueSpec) {
 // admitVariable declares one name of a var declaration. A package-level variable is recorded
 // with its type and stands for itself, so the Project can tell which variable is handled.
 func (w *witness) admitVariable(name *ast.Ident, held binding) {
-	if !w.surveying || name.Name == "_" {
-		w.known.declare(name.Name, held)
+	if !w.surveying() || name.Name == "_" {
+		w.names.declare(name.Name, held)
 		return
 	}
-	w.variables.record(artifact.VariableSpec{Name: name.Name, Type: typeOf(held), At: w.at(name.Pos())})
+	w.variables.record(artifact.VariableSpec{Name: name.Name, Type: typeOf(held), At: w.locator.at(name.Pos())})
 	itself := standingFor(artifact.Access{Root: artifact.Variable("", name.Name)})
 	itself.returns, itself.routine = held.returns, held.routine
-	w.known.declare(name.Name, itself)
+	w.names.declare(name.Name, itself)
 }
 
 // typeOf is the type a binding gives a variable: known only when the variable stands for a whole
@@ -521,80 +591,80 @@ func (w *witness) variable(spec *ast.ValueSpec, index int) binding {
 func (w *witness) valued(name string, value ast.Expr) binding {
 	if literal, isFunction := value.(*ast.FuncLit); isFunction {
 		held := calling(literal.Type)
-		held.routine = w.surveying
+		held.routine = w.surveying()
 		return held
 	}
-	if w.argument(value) > 0 {
-		return w.known.held(unwrapped(value).(*ast.Ident).Name)
+	if w.names.argument(value) > 0 {
+		return w.names.held(unwrapped(value).(*ast.Ident).Name)
 	}
-	if access, ok := w.access(value); ok {
+	if access, ok := w.names.access(value); ok {
 		return standingFor(access)
 	}
 	if ref, ok := constructedType(value); ok {
 		return standingFor(artifact.Access{Root: ref})
 	}
 	if derivesFrom(name, value) {
-		return w.known.held(name)
+		return w.names.held(name)
 	}
 	return binding{}
 }
 
 // give records that a target receives a value; only plain variables are tracked.
-func (w *witness) give(target ast.Expr, held binding, declares bool) {
+func (l *lexicon) give(target ast.Expr, held binding, declares bool) {
 	if ident, ok := target.(*ast.Ident); ok {
-		w.known.set(ident.Name, held, declares)
+		l.known.set(ident.Name, held, declares)
 	}
 }
 
 // access resolves an expression to the variable, field, element or result it denotes, when known.
-func (w *witness) access(expr ast.Expr) (artifact.Access, bool) {
+func (l *lexicon) access(expr ast.Expr) (artifact.Access, bool) {
 	switch e := expr.(type) {
 	case *ast.ParenExpr:
-		return w.access(e.X)
+		return l.access(e.X)
 	case *ast.StarExpr:
-		return w.access(e.X)
+		return l.access(e.X)
 	case *ast.UnaryExpr:
-		return w.addressed(e)
+		return l.addressed(e)
 	case *ast.TypeAssertExpr:
 		return asserted(e)
 	case *ast.Ident:
-		return w.named(e)
+		return l.named(e)
 	case *ast.SelectorExpr:
-		return w.selected(e)
+		return l.selected(e)
 	case *ast.IndexExpr:
-		return w.indexed(e)
+		return l.indexed(e)
 	case *ast.CallExpr:
-		return w.returned(e)
+		return l.returned(e)
 	}
 	return artifact.Access{}, false
 }
 
 // named resolves a name. One that nothing in the function or the file declares, and that is
 // not an imported package, may be a package-level variable declared in another file.
-func (w *witness) named(name *ast.Ident) (artifact.Access, bool) {
-	if _, declaredHere := w.known.frameOf(name.Name); declaredHere {
-		return w.known.lookup(name.Name)
+func (l *lexicon) named(name *ast.Ident) (artifact.Access, bool) {
+	if _, declaredHere := l.known.frameOf(name.Name); declaredHere {
+		return l.known.lookup(name.Name)
 	}
-	if w.packages[name.Name] || builtins[name.Name] || predeclared[name.Name] {
+	if l.packages[name.Name] || builtins[name.Name] || predeclared[name.Name] {
 		return artifact.Access{}, false
 	}
 	return artifact.Access{Root: artifact.Variable("", name.Name)}, true
 }
 
 // addressed resolves &x to x, and <-ch to what the channel delivers.
-func (w *witness) addressed(unary *ast.UnaryExpr) (artifact.Access, bool) {
+func (l *lexicon) addressed(unary *ast.UnaryExpr) (artifact.Access, bool) {
 	if unary.Op == token.AND {
-		return w.access(unary.X)
+		return l.access(unary.X)
 	}
 	if unary.Op == token.ARROW {
-		return w.received(unary.X)
+		return l.received(unary.X)
 	}
 	return artifact.Access{}, false
 }
 
 // received resolves a receive from a channel to the value it delivers.
-func (w *witness) received(channel ast.Expr) (artifact.Access, bool) {
-	source, known := w.access(channel)
+func (l *lexicon) received(channel ast.Expr) (artifact.Access, bool) {
+	source, known := l.access(channel)
 	if !known {
 		return artifact.Access{}, false
 	}
@@ -610,25 +680,25 @@ func asserted(assertion *ast.TypeAssertExpr) (artifact.Access, bool) {
 	return artifact.Access{Root: asserted}, asserted.IsTraceable()
 }
 
-func (w *witness) selected(selector *ast.SelectorExpr) (artifact.Access, bool) {
-	if base, known := w.access(selector.X); known {
+func (l *lexicon) selected(selector *ast.SelectorExpr) (artifact.Access, bool) {
+	if base, known := l.access(selector.X); known {
 		return base.Reaching(selector.Sel.Name), true
 	}
-	if pkg, ok := selector.X.(*ast.Ident); ok && w.imports(pkg.Name) {
+	if pkg, ok := selector.X.(*ast.Ident); ok && l.imports(pkg.Name) {
 		return artifact.Access{Root: artifact.Variable(pkg.Name, selector.Sel.Name)}, true
 	}
 	return artifact.Access{}, false
 }
 
 // imports reports whether a name is an imported package, and not a variable that shadows it.
-func (w *witness) imports(name string) bool {
-	_, shadowed := w.known.frameOf(name)
-	return w.packages[name] && !shadowed
+func (l *lexicon) imports(name string) bool {
+	_, shadowed := l.known.frameOf(name)
+	return l.packages[name] && !shadowed
 }
 
 // indexed resolves f[i] to an element of f.
-func (w *witness) indexed(index *ast.IndexExpr) (artifact.Access, bool) {
-	base, known := w.access(index.X)
+func (l *lexicon) indexed(index *ast.IndexExpr) (artifact.Access, bool) {
+	base, known := l.access(index.X)
 	if !known {
 		return artifact.Access{}, false
 	}
@@ -637,19 +707,19 @@ func (w *witness) indexed(index *ast.IndexExpr) (artifact.Access, bool) {
 
 // returned resolves a call to what it returns: the result of a method of a known value
 // (repo.Cart()), of a function of this package (load()) or of an imported one (shop.Load()).
-func (w *witness) returned(call *ast.CallExpr) (artifact.Access, bool) {
+func (l *lexicon) returned(call *ast.CallExpr) (artifact.Access, bool) {
 	switch fun := call.Fun.(type) {
 	case *ast.Ident:
-		return w.returnedByFunction(fun)
+		return l.returnedByFunction(fun)
 	case *ast.SelectorExpr:
-		return w.returnedByMember(fun)
+		return l.returnedByMember(fun)
 	}
 	return artifact.Access{}, false
 }
 
-func (w *witness) returnedByFunction(fun *ast.Ident) (artifact.Access, bool) {
-	if _, isVariable := w.known.frameOf(fun.Name); isVariable {
-		return w.returnedByVariable(fun.Name)
+func (l *lexicon) returnedByFunction(fun *ast.Ident) (artifact.Access, bool) {
+	if _, isVariable := l.known.frameOf(fun.Name); isVariable {
+		return l.returnedByVariable(fun.Name)
 	}
 	if builtins[fun.Name] {
 		return artifact.Access{}, false
@@ -660,23 +730,23 @@ func (w *witness) returnedByFunction(fun *ast.Ident) (artifact.Access, bool) {
 // returnedByVariable resolves a call through a variable that holds a function. A package-level
 // variable initialized with a function literal is called like the function it holds; any other
 // gives a value of the type its function type returns.
-func (w *witness) returnedByVariable(name string) (artifact.Access, bool) {
-	held := w.known.held(name)
+func (l *lexicon) returnedByVariable(name string) (artifact.Access, bool) {
+	held := l.known.held(name)
 	if held.routine {
 		return artifact.Access{Root: artifact.Result("", name)}, true
 	}
 	return artifact.Access{Root: held.returns}, held.returns.IsTraceable()
 }
 
-func (w *witness) returnedByMember(fun *ast.SelectorExpr) (artifact.Access, bool) {
-	if receiver, known := w.access(fun.X); known {
+func (l *lexicon) returnedByMember(fun *ast.SelectorExpr) (artifact.Access, bool) {
+	if receiver, known := l.access(fun.X); known {
 		return receiver.Calling(fun.Sel.Name), true
 	}
 	pkg, isName := fun.X.(*ast.Ident)
 	if !isName {
 		return artifact.Access{}, false
 	}
-	if _, isVariable := w.known.frameOf(pkg.Name); isVariable {
+	if _, isVariable := l.known.frameOf(pkg.Name); isVariable {
 		return artifact.Access{}, false
 	}
 	return artifact.Access{Root: artifact.Result(pkg.Name, fun.Sel.Name)}, true
@@ -684,8 +754,8 @@ func (w *witness) returnedByMember(fun *ast.SelectorExpr) (artifact.Access, bool
 
 // subject resolves an expression to what may hold a collection (a field, a package variable or
 // the result of a call), looking through slicing (f[a:b]).
-func (w *witness) subject(expr ast.Expr) (artifact.Access, bool) {
-	access, known := w.access(unsliced(expr))
+func (l *lexicon) subject(expr ast.Expr) (artifact.Access, bool) {
+	access, known := l.access(unsliced(expr))
 	return access, known && access.IsSubject()
 }
 
@@ -726,7 +796,7 @@ func (w *witness) assign(stmt *ast.AssignStmt) {
 func (w *witness) spread(stmt *ast.AssignStmt, declares bool) {
 	w.settle(stmt.Lhs[0], stmt.Rhs[0], declares)
 	for _, target := range stmt.Lhs[1:] {
-		w.give(target, binding{}, declares)
+		w.names.give(target, binding{}, declares)
 	}
 }
 
@@ -736,7 +806,7 @@ func (w *witness) settle(target, value ast.Expr, declares bool) {
 	if !ok {
 		return
 	}
-	w.known.set(ident.Name, w.valued(ident.Name, value), declares)
+	w.names.give(ident, w.valued(ident.Name, value), declares)
 }
 
 // noteElementWrite records f[k] = v, f[k] += v and f[k]++.
@@ -756,8 +826,8 @@ func (w *witness) noteTruncation(target, value ast.Expr) {
 	if _, isSlicing := value.(*ast.SliceExpr); !isSlicing {
 		return
 	}
-	written, known := w.subject(target)
-	read, found := w.subject(value)
+	written, known := w.names.subject(target)
+	read, found := w.names.subject(value)
 	if known && found && written.Matches(read) {
 		w.note(artifact.HandlingMutation, written, target.Pos())
 	}
@@ -773,19 +843,19 @@ func (w *witness) rangeOver(stmt *ast.RangeStmt) {
 		return
 	}
 	declares := stmt.Tok == token.DEFINE
-	w.giveLoopVariable(stmt.Key, w.leadingOf(stmt.X), declares)
-	w.giveLoopVariable(stmt.Value, w.elementOf(stmt.X), declares)
+	w.giveLoopVariable(stmt.Key, w.names.leadingOf(stmt.X), declares)
+	w.giveLoopVariable(stmt.Value, w.names.elementOf(stmt.X), declares)
 }
 
 func (w *witness) giveLoopVariable(variable ast.Expr, held binding, declares bool) {
 	if variable != nil {
-		w.give(variable, held, declares)
+		w.names.give(variable, held, declares)
 	}
 }
 
 // elementOf is what an element of a ranged collection stands for.
-func (w *witness) elementOf(ranged ast.Expr) binding {
-	collection, known := w.access(unsliced(ranged))
+func (l *lexicon) elementOf(ranged ast.Expr) binding {
+	collection, known := l.access(unsliced(ranged))
 	if !known {
 		return binding{}
 	}
@@ -794,8 +864,8 @@ func (w *witness) elementOf(ranged ast.Expr) binding {
 
 // leadingOf is what the first variable of a range stands for: the element, when the range is
 // over an iterator that delivers one value at a time. The Project tells that case apart.
-func (w *witness) leadingOf(ranged ast.Expr) binding {
-	source, known := w.access(unsliced(ranged))
+func (l *lexicon) leadingOf(ranged ast.Expr) binding {
+	source, known := l.access(unsliced(ranged))
 	if !known {
 		return binding{}
 	}
@@ -819,7 +889,7 @@ func (w *witness) countedLoop(stmt *ast.ForStmt) {
 }
 
 func (w *witness) call(call *ast.CallExpr) {
-	w.mark(call)
+	w.names.mark(call)
 	w.handOver(call)
 	if fun, ok := call.Fun.(*ast.Ident); ok {
 		w.builtinCall(fun.Name, call)
@@ -831,7 +901,7 @@ func (w *witness) call(call *ast.CallExpr) {
 // handOver records each field passed as an argument to a call that may be resolved to a
 // function or method of the Project.
 func (w *witness) handOver(call *ast.CallExpr) {
-	through, traceable := w.returned(call)
+	through, traceable := w.names.returned(call)
 	if !traceable {
 		return
 	}
@@ -841,15 +911,15 @@ func (w *witness) handOver(call *ast.CallExpr) {
 }
 
 func (w *witness) handOverArgument(through artifact.Access, position int, arg ast.Expr) {
-	if argument := w.argument(arg); argument > 0 {
-		w.forwards.record(artifact.Forward{Position: argument - 1, Through: through, To: position})
+	if argument := w.names.argument(arg); argument > 0 {
+		w.record.forward(artifact.Forward{Position: argument - 1, Through: through, To: position})
 		return
 	}
-	subject, isField := w.subject(arg)
+	subject, isField := w.names.subject(arg)
 	if !isField {
 		return
 	}
-	w.handovers.record(artifact.Handover{Subject: subject, Through: through, Position: position, At: w.at(arg.Pos())})
+	w.record.deliver(artifact.Handover{Subject: subject, Through: through, Position: position, At: w.locator.at(arg.Pos())})
 }
 
 func (w *witness) builtinCall(name string, call *ast.CallExpr) {
@@ -861,38 +931,38 @@ func (w *witness) builtinCall(name string, call *ast.CallExpr) {
 
 // toolkitCall records what a function of a toolkit does to each Collection it receives.
 func (w *witness) toolkitCall(call *ast.CallExpr) {
-	kit, function := w.tool(call.Fun)
+	kit, function := w.names.tool(call.Fun)
 	if !kit.handles(function) {
 		return
 	}
 	for position, arg := range call.Args {
-		w.handle(kit.kindAt(function, position), w.behind(arg), call.Pos())
+		w.handle(kit.kindAt(function, position), w.names.behind(arg), call.Pos())
 	}
 }
 
 // tool resolves what a call names to a function of a toolkit; to the empty toolkit otherwise.
-func (w *witness) tool(fun ast.Expr) (toolkit, string) {
+func (l *lexicon) tool(fun ast.Expr) (toolkit, string) {
 	selector, ok := fun.(*ast.SelectorExpr)
 	if !ok {
 		return toolkit{}, ""
 	}
 	pkg, ok := selector.X.(*ast.Ident)
-	if !ok || !w.imports(pkg.Name) {
+	if !ok || !l.imports(pkg.Name) {
 		return toolkit{}, ""
 	}
-	return w.toolkits[pkg.Name], selector.Sel.Name
+	return l.toolkits[pkg.Name], selector.Sel.Name
 }
 
 // behind looks through the wrappers of a toolkit: sort.Reverse(sort.IntSlice(f)) => f.
-func (w *witness) behind(arg ast.Expr) ast.Expr {
+func (l *lexicon) behind(arg ast.Expr) ast.Expr {
 	call, ok := arg.(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 {
 		return arg
 	}
-	if kit, function := w.tool(call.Fun); !kit.wraps(function) {
+	if kit, function := l.tool(call.Fun); !kit.wraps(function) {
 		return arg
 	}
-	return w.behind(call.Args[0])
+	return l.behind(call.Args[0])
 }
 
 // --- Syntax shapes ---

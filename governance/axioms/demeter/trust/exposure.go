@@ -8,7 +8,6 @@ import (
 
 // Exposure representa o instante em que a carteira é entregue a um estranho.
 type Exposure struct {
-	Axiom      string
 	Expression string
 	Depth      int
 	MaxAllowed int
@@ -25,7 +24,6 @@ func (e Exposure) Guidance() string {
 
 func newExposure(chain artifact.Chain, depth, maxAllowed int) Exposure {
 	return Exposure{
-		Axiom:      Axiom,
 		Expression: chain.Expression(),
 		Depth:      depth,
 		MaxAllowed: maxAllowed,

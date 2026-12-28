@@ -17,12 +17,12 @@ func Detect(boundary Boundary, project *artifact.Project, target *artifact.Artif
 	var exposures []Exposure
 
 	for behavior := range target.AllBehaviors() {
-		ownedFields := project.FieldsOwnedBy(target, behavior.OwnerType)
+		ownedFields := project.FieldsOwnedBy(target, behavior.OwnerType())
 		behavior.EachChain(func(chain artifact.Chain) {
 			met := encounter{
 				chain:         chain,
 				hops:          project.Hops(target, chain),
-				ownerAlias:    behavior.OwnerAlias,
+				behavior:      behavior,
 				ownedFields:   ownedFields,
 				fluentMethods: fluentMethods,
 			}

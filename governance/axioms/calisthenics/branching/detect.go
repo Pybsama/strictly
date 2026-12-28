@@ -31,15 +31,15 @@ func (f *findings) inspectAll(behaviorName string, blocks iter.Seq[artifact.Bloc
 // inspectBlock reporta o else do próprio bloco e depois desce pelos dois ramos.
 // O ramo else é inspecionado como bloco: em um `else if`, ele carrega o seu próprio else.
 func (f *findings) inspectBlock(behaviorName string, block artifact.Block) {
-	if block.HasElse {
+	branch, found := block.Else()
+	if found {
 		*f = append(*f, Breach{
-			Axiom:    Axiom,
 			Behavior: behaviorName,
-			At:       block.ElseAt,
+			At:       branch.At,
 		})
 	}
 	f.inspectAll(behaviorName, block.AllChildren())
-	if block.ElseBranch != nil {
-		f.inspectBlock(behaviorName, *block.ElseBranch)
+	if found {
+		f.inspectBlock(behaviorName, branch)
 	}
 }

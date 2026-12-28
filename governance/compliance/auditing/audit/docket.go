@@ -21,29 +21,29 @@ import (
 	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
-// docket lists the axioms of an audit with their thresholds. Some judge one Artifact on its own;
-// others need the Project, because the types an Artifact uses may be declared elsewhere.
+// docket lists the axioms of an audit with their thresholds, on two benches: one judges each
+// Artifact on its own; the other needs the Project, because the types an Artifact uses may be
+// declared elsewhere.
 type docket struct {
-	enabled  func(string) bool
-	boundary trust.Boundary
-	ceiling  indentation.Ceiling
-	policy   branching.Policy
-	custody  collections.Custody
-	fields   state.Limit
-	sizes    size.Limit
-	glossary naming.Glossary
+	alone  fileBench
+	across projectBench
 }
 
 func newDocket(enabled func(string) bool, terms *charter.Charter, custody collections.Custody) docket {
 	return docket{
-		enabled:  enabled,
-		boundary: terms.Boundary(),
-		ceiling:  terms.Ceiling(),
-		fields:   terms.FieldLimit(),
-		sizes:    terms.SizeLimit(),
-		glossary: terms.Glossary(),
-		policy:   branching.GuardClausesOnly(),
-		custody:  custody,
+		alone: fileBench{
+			enabled:  enabled,
+			ceiling:  terms.Ceiling(),
+			policy:   branching.GuardClausesOnly(),
+			fields:   terms.FieldLimit(),
+			glossary: terms.Glossary(),
+		},
+		across: projectBench{
+			enabled:  enabled,
+			boundary: terms.Boundary(),
+			custody:  custody,
+			sizes:    terms.SizeLimit(),
+		},
 	}
 }
 
@@ -138,82 +138,10 @@ func (d docket) hear(path string) hearing {
 	if err != nil {
 		return unheard(path, err)
 	}
-	if source.Generated {
+	if source.IsGenerated() {
 		return hearing{}
 	}
-	return hearing{source: source, violations: d.judge(source)}
-}
-
-func (d docket) judge(source *artifact.Artifact) []verdict.Violation {
-	return slices.Concat(d.arrows(source), d.branches(source), d.crowded(source), d.exposed(source), d.abbreviated(source))
-}
-
-func (d docket) crowded(source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(state.Axiom) {
-		return nil
-	}
-	var violations []verdict.Violation
-	for _, breach := range state.Detect(d.fields, source) {
-		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
-	}
-	return violations
-}
-
-func (d docket) exposed(source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(primitives.Axiom) {
-		return nil
-	}
-	var violations []verdict.Violation
-	for _, breach := range primitives.Detect(source) {
-		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
-	}
-	return violations
-}
-
-func (d docket) abbreviated(source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(naming.Axiom) {
-		return nil
-	}
-	var violations []verdict.Violation
-	for _, breach := range naming.Detect(d.glossary, source) {
-		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
-	}
-	return violations
-}
-
-func (d docket) accessors(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(encapsulation.Axiom) {
-		return nil
-	}
-	var violations []verdict.Violation
-	for _, breach := range encapsulation.Detect(project, source) {
-		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
-	}
-	return violations
-}
-
-func (d docket) oversized(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(size.Axiom) {
-		return nil
-	}
-	var violations []verdict.Violation
-	for _, breach := range size.Detect(d.sizes, project, source) {
-		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
-	}
-	return violations
-}
-
-// needsProject reports whether any enabled axiom resolves types beyond the Artifact it judges.
-func (d docket) needsProject() bool {
-	return slices.ContainsFunc([]string{trust.Axiom, collections.Axiom, encapsulation.Axiom, size.Axiom}, d.enabled)
-}
-
-// dedicatedAmong keeps the configured dedicated types only while their axiom is enforced.
-func (d docket) dedicatedAmong(configured []artifact.Identity) []artifact.Identity {
-	if !d.enabled(collections.Axiom) {
-		return nil
-	}
-	return configured
+	return hearing{source: source, violations: d.alone.judge(source)}
 }
 
 // judgeAcross judges the inspected Artifacts with the axioms that need the Project.
@@ -223,63 +151,163 @@ func (d docket) judgeAcross(
 	dedicated []artifact.Identity,
 	covered coverage,
 ) ([]verdict.Violation, []verdict.Omission, error) {
-	if !d.needsProject() {
+	return d.across.judge(inspected, dedicated, covered)
+}
+
+// fileBench judges one Artifact with the axioms that need nothing beyond it.
+type fileBench struct {
+	enabled  func(string) bool
+	ceiling  indentation.Ceiling
+	policy   branching.Policy
+	fields   state.Limit
+	glossary naming.Glossary
+}
+
+func (b fileBench) judge(source *artifact.Artifact) []verdict.Violation {
+	return slices.Concat(b.arrows(source), b.branches(source), b.crowded(source), b.exposed(source), b.abbreviated(source))
+}
+
+func (b fileBench) crowded(source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(state.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range state.Detect(b.fields, source) {
+		violations = append(violations, violation(state.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (b fileBench) exposed(source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(primitives.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range primitives.Detect(source) {
+		violations = append(violations, violation(primitives.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (b fileBench) abbreviated(source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(naming.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range naming.Detect(b.glossary, source) {
+		violations = append(violations, violation(naming.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (b fileBench) arrows(source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(indentation.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range indentation.Detect(b.ceiling, source) {
+		violations = append(violations, violation(indentation.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (b fileBench) branches(source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(branching.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range branching.Detect(b.policy, source) {
+		violations = append(violations, violation(branching.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+// projectBench judges the Artifacts of an audit with the axioms that resolve types beyond the
+// Artifact they judge.
+type projectBench struct {
+	enabled  func(string) bool
+	boundary trust.Boundary
+	custody  collections.Custody
+	sizes    size.Limit
+}
+
+func (b projectBench) accessors(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(encapsulation.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range encapsulation.Detect(project, source) {
+		violations = append(violations, violation(encapsulation.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+func (b projectBench) oversized(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(size.Axiom) {
+		return nil
+	}
+	var violations []verdict.Violation
+	for _, breach := range size.Detect(b.sizes, project, source) {
+		violations = append(violations, violation(size.Axiom, breach.Guidance(), breach.At))
+	}
+	return violations
+}
+
+// needsProject reports whether any enabled axiom resolves types beyond the Artifact it judges.
+func (b projectBench) needsProject() bool {
+	return slices.ContainsFunc([]string{trust.Axiom, collections.Axiom, encapsulation.Axiom, size.Axiom}, b.enabled)
+}
+
+// dedicatedAmong keeps the configured dedicated types only while their axiom is enforced.
+func (b projectBench) dedicatedAmong(configured []artifact.Identity) []artifact.Identity {
+	if !b.enabled(collections.Axiom) {
+		return nil
+	}
+	return configured
+}
+
+// judge judges the inspected Artifacts with the axioms that need the Project.
+// It also returns the files of the Project that could not be read to resolve types.
+func (b projectBench) judge(
+	inspected []*artifact.Artifact,
+	dedicated []artifact.Identity,
+	covered coverage,
+) ([]verdict.Violation, []verdict.Omission, error) {
+	if !b.needsProject() {
 		return nil, nil, nil
 	}
-	project, unread, err := assembleProject(inspected, d.dedicatedAmong(dedicated), covered)
+	project, unread, err := assembleProject(inspected, b.dedicatedAmong(dedicated), covered)
 	if err != nil {
 		return nil, nil, err
 	}
 	var violations []verdict.Violation
 	for _, source := range inspected {
-		violations = append(violations, d.exposures(project, source)...)
-		violations = append(violations, d.misplaced(project, source)...)
-		violations = append(violations, d.accessors(project, source)...)
-		violations = append(violations, d.oversized(project, source)...)
+		violations = append(violations, b.exposures(project, source)...)
+		violations = append(violations, b.misplaced(project, source)...)
+		violations = append(violations, b.accessors(project, source)...)
+		violations = append(violations, b.oversized(project, source)...)
 	}
 	return violations, unread, nil
 }
 
-func (d docket) exposures(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(trust.Axiom) {
+func (b projectBench) exposures(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(trust.Axiom) {
 		return nil
 	}
 	var violations []verdict.Violation
-	for _, exposure := range trust.Detect(d.boundary, project, source) {
-		violations = append(violations, violation(exposure.Axiom, exposure.Guidance(), exposure.At))
+	for _, exposure := range trust.Detect(b.boundary, project, source) {
+		violations = append(violations, violation(trust.Axiom, exposure.Guidance(), exposure.At))
 	}
 	return violations
 }
 
-func (d docket) misplaced(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(collections.Axiom) {
+func (b projectBench) misplaced(project *artifact.Project, source *artifact.Artifact) []verdict.Violation {
+	if !b.enabled(collections.Axiom) {
 		return nil
 	}
 	var violations []verdict.Violation
-	for _, breach := range collections.Detect(d.custody, project, source) {
-		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
-	}
-	return violations
-}
-
-func (d docket) arrows(source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(indentation.Axiom) {
-		return nil
-	}
-	var violations []verdict.Violation
-	for _, breach := range indentation.Detect(d.ceiling, source) {
-		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
-	}
-	return violations
-}
-
-func (d docket) branches(source *artifact.Artifact) []verdict.Violation {
-	if !d.enabled(branching.Axiom) {
-		return nil
-	}
-	var violations []verdict.Violation
-	for _, breach := range branching.Detect(d.policy, source) {
-		violations = append(violations, violation(breach.Axiom, breach.Guidance(), breach.At))
+	for _, breach := range collections.Detect(b.custody, project, source) {
+		violations = append(violations, violation(collections.Axiom, breach.Guidance(), breach.At))
 	}
 	return violations
 }

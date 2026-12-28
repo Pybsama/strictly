@@ -9,17 +9,23 @@ import (
 
 func TestDetect(t *testing.T) {
 	target := &artifact.Artifact{
-		Types: artifact.Types{
-			{Name: "Order", IsExported: true, Fields: artifact.Fields{
-				{Name: "Total", IsExported: true, Primitive: "int"},
-				{Name: "Buyer", IsExported: true},
-				{Name: "note", Primitive: "string"},
-			}},
-			{Name: "ledger", Fields: artifact.Fields{{Name: "Total", IsExported: true, Primitive: "int"}}},
-		},
-		Behaviors: artifact.Behaviors{
-			{Name: "Pay", IsExported: true, Inputs: artifact.Inputs{{Name: "amount", Primitive: "int"}, {Name: "to"}}},
-			{Name: "pay", Inputs: artifact.Inputs{{Name: "amount", Primitive: "int"}}},
+		Contents: artifact.Contents{
+			Types: artifact.Types{
+				{
+					Name:       "Order",
+					IsExported: true,
+					Definition: artifact.Definition{Fields: artifact.Fields{
+						{Name: "Total", Kind: artifact.FieldExported, Primitive: "int"},
+						{Name: "Buyer", Kind: artifact.FieldExported},
+						{Name: "note", Primitive: "string"},
+					}},
+				},
+				{Name: "ledger", Definition: artifact.Definition{Fields: artifact.Fields{{Name: "Total", Kind: artifact.FieldExported, Primitive: "int"}}}},
+			},
+			Behaviors: artifact.Behaviors{
+				{Name: "Pay", Signature: artifact.Signature{IsExported: true, Inputs: artifact.Inputs{{Name: "amount", Primitive: "int"}, {Name: "to"}}}},
+				{Name: "pay", Signature: artifact.Signature{Inputs: artifact.Inputs{{Name: "amount", Primitive: "int"}}}},
+			},
 		},
 	}
 	found := primitives.Detect(target)

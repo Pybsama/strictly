@@ -13,7 +13,6 @@ const Axiom = "calisthenics/no-getters-setters"
 
 // Breach é um método cujo corpo inteiro devolve ou grava um campo do seu dono.
 type Breach struct {
-	Axiom  string
 	Kind   artifact.AccessorKind
 	Owner  string
 	Method string
@@ -46,21 +45,20 @@ func Detect(project *artifact.Project, target *artifact.Artifact) []Breach {
 	}
 	var found []Breach
 	for behavior := range target.AllBehaviors() {
-		found = append(found, judge(project.FieldsOwnedBy(target, behavior.OwnerType), behavior)...)
+		found = append(found, judge(project.FieldsOwnedBy(target, behavior.OwnerType()), behavior)...)
 	}
 	return found
 }
 
 // judge devolve a quebra de um método de acesso a um campo do próprio dono.
 func judge(owned map[string]bool, behavior artifact.Behavior) []Breach {
-	accessor := behavior.Accessor
-	if accessor.Kind == "" || !owned[accessor.Field] {
+	accessor, accesses := behavior.Accesses(owned)
+	if !accesses {
 		return nil
 	}
 	return []Breach{{
-		Axiom:  Axiom,
 		Kind:   accessor.Kind,
-		Owner:  behavior.OwnerType,
+		Owner:  behavior.OwnerType(),
 		Method: behavior.Name,
 		Field:  accessor.Field,
 		At:     behavior.At,

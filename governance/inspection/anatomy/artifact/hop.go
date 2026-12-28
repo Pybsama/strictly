@@ -10,10 +10,9 @@ import (
 type Hop struct {
 	Name    string
 	Called  bool
-	Home    string // Pacote do tipo a quem o salto é feito; vazio quando não se sabe
-	object  bool   // O tipo é declarado no Project e tem comportamento
-	outside bool   // O tipo é de um pacote que o Project não contém
-	stays   bool   // A chamada devolve o próprio tipo a quem foi feita
+	object  bool // O tipo é declarado no Project e tem comportamento
+	outside bool // O tipo é de um pacote que o Project não contém
+	stays   bool // A chamada devolve o próprio tipo a quem foi feita
 }
 
 // keepsReceiver informa se, depois do salto, a cadeia continua falando com o mesmo objeto: o
@@ -113,7 +112,6 @@ func (b bearing) hop(step string, asked Hop) (Hop, bool) {
 		return Hop{}, false
 	}
 	asked.Name, asked.Called = strings.CutSuffix(step, callSuffix)
-	asked.Home = b.home
 	return asked, true
 }
 
@@ -153,7 +151,7 @@ func (p *Project) behaves(nature Nature, depth int) bool {
 	if !nature.IsDeclared() || depth >= resolutionDepth {
 		return false
 	}
-	if !nature.IsStruct() || p.behaved[nature.Identity()] {
+	if !nature.IsStruct() || p.repertoire.declaresMethods(nature.Identity()) {
 		return true
 	}
 	return p.embedsBehavior(nature.Declaration, depth)
@@ -202,8 +200,9 @@ func (p *Project) homeOf(within *Artifact, ref Reference, depth int) string {
 func (p *Project) declaredBehind(within *Artifact, ref Reference) (*Artifact, Reference, bool) {
 	pkg, _ := p.packageBehind(within, ref.Qualifier)
 	id := Identity{Package: pkg, Name: ref.Name}
-	if returned, found := p.deeds[routine{Owner: Identity{Package: pkg}, Name: ref.Name}]; found && ref.Shape == ShapeResult {
-		return returned.written, returned.result, true
+	if returned, found := p.repertoire.deedOf(routine{Owner: Identity{Package: pkg}, Name: ref.Name}); found && ref.Shape == ShapeResult {
+		written, result := returned.returning()
+		return written, result, true
 	}
 	if held, found := p.variables[id]; found && ref.Shape == ShapeVariable {
 		return held.written, held.spec.Type, true
@@ -243,5 +242,6 @@ func (p *Project) returned(holder Nature, method string) bearing {
 	if !found {
 		return bearing{}
 	}
-	return p.bearingOf(holder.typeOfResult(p.deeds[called]))
+	known, _ := p.repertoire.deedOf(called)
+	return p.bearingOf(holder.typeOfResult(known))
 }

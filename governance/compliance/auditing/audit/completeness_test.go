@@ -20,7 +20,7 @@ func inspects(judgment verdict.Verdict, files int) bool {
 
 func judge(t *testing.T, root, target string, axioms ...string) verdict.Verdict {
 	t.Helper()
-	judgment, err := audit.Conduct(audit.Scope{TargetPath: filepath.Join(root, filepath.FromSlash(target)), EnabledAxioms: axioms})
+	judgment, err := audit.Conduct(audit.Scope{TargetPath: filepath.Join(root, filepath.FromSlash(target)), Axioms: audit.Axioms{Enabled: axioms}})
 	if err != nil {
 		t.Fatalf("unexpected audit error: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestConduct_RejectsASelectionThatNamesNoAxiom(t *testing.T) {
 	root := project(t, map[string]string{"go.mod": goMod, "cart/cart.go": cartSource})
 
 	for _, selected := range []string{"calisthenics/first-class-colections", "demeter/", "nonsense"} {
-		_, err := audit.Conduct(audit.Scope{TargetPath: root, EnabledAxioms: []string{collections.Axiom, selected}})
+		_, err := audit.Conduct(audit.Scope{TargetPath: root, Axioms: audit.Axioms{Enabled: []string{collections.Axiom, selected}}})
 		if err == nil || !strings.Contains(err.Error(), "unknown axiom") {
 			t.Errorf("selection %q: got error %v, want an unknown axiom error", selected, err)
 		}
@@ -194,7 +194,7 @@ func TestConduct_ASelectionAddsToTheAxiomsOfTheCharter(t *testing.T) {
 
 	t.Run("an exclusive selection enforces what it names and nothing else", func(t *testing.T) {
 		only := func(axioms ...string) []string {
-			judgment, err := audit.Conduct(audit.Scope{TargetPath: project(t, files), OnlyAxioms: axioms})
+			judgment, err := audit.Conduct(audit.Scope{TargetPath: project(t, files), Axioms: audit.Axioms{Only: axioms}})
 			if err != nil {
 				t.Fatalf("unexpected audit error: %v", err)
 			}
@@ -206,7 +206,7 @@ func TestConduct_ASelectionAddsToTheAxiomsOfTheCharter(t *testing.T) {
 		}
 		assertViolations(t, only("calisthenics/wrap-primitives"), "calisthenics/wrap-primitives", "calisthenics/wrap-primitives")
 		assertViolations(t, only("demeter"))
-		_, err := audit.Conduct(audit.Scope{TargetPath: project(t, files), OnlyAxioms: []string{"demeter"}, EnabledAxioms: []string{"all"}})
+		_, err := audit.Conduct(audit.Scope{TargetPath: project(t, files), Axioms: audit.Axioms{Only: []string{"demeter"}, Enabled: []string{"all"}}})
 		if err == nil || !strings.Contains(err.Error(), "use one of them") {
 			t.Errorf("got error %v, want the audit to refuse both selections at once", err)
 		}

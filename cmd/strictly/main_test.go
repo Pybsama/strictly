@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/diurnel/strictly/governance/compliance/auditing/audit"
 )
 
 const cartSource = `package cart
@@ -77,7 +79,8 @@ func TestParseCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			asked, err := parseCheck(tt.args)
-			got := fmt.Sprintf("%s %v %s %v %s %s %s", asked.target, asked.axioms, asked.format, asked.only, asked.diff, asked.since, asked.failOn)
+			scope := asked.scope
+			got := fmt.Sprintf("%s %v %s %v %s %s %s", scope.TargetPath, scope.Axioms.Enabled, asked.format, scope.Axioms.Only, modeOf(scope.Diff), scope.Diff.Since, scope.FailOn)
 			if err != nil {
 				got = "error: " + err.Error()
 			}
@@ -86,6 +89,17 @@ func TestParseCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// modeOf writes the Diff of a request as the mode --diff names.
+func modeOf(diff audit.Diff) string {
+	switch {
+	case diff.NewOnly:
+		return string(diffNew)
+	case diff.ChangedOnly:
+		return string(diffFiles)
+	}
+	return string(diffOff)
 }
 
 func TestRun_Check(t *testing.T) {

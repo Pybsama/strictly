@@ -8,18 +8,18 @@ import (
 )
 
 func fileOf(path string, behaviors ...artifact.Behavior) *artifact.Artifact {
-	return &artifact.Artifact{Path: path, Package: "example.com/shop", PackageName: "shop", Behaviors: behaviors}
+	return &artifact.Artifact{Path: path, Package: "example.com/shop", PackageName: "shop", Contents: artifact.Contents{Behaviors: behaviors}}
 }
 
 func TestDetect(t *testing.T) {
-	cart := fileOf("shop/cart.go", artifact.Behavior{Name: "Add", OwnerType: "Cart", LineCount: 30})
-	cart.Types = artifact.Types{{Name: "Cart", LineCount: 5}, {Name: "Item", LineCount: 4}}
+	cart := fileOf("shop/cart.go", artifact.Behavior{Name: "Add", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Cart"}}, Body: artifact.Body{Lines: 30}})
+	cart.Contents.Types = artifact.Types{{Name: "Cart", LineCount: 5}, {Name: "Item", LineCount: 4}}
 	more := fileOf("shop/more.go",
-		artifact.Behavior{Name: "Total", OwnerType: "Cart", LineCount: 20},
-		artifact.Behavior{Name: "Helper", LineCount: 400},
+		artifact.Behavior{Name: "Total", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Cart"}}, Body: artifact.Body{Lines: 20}},
+		artifact.Behavior{Name: "Helper", Body: artifact.Body{Lines: 400}},
 	)
-	test := fileOf("shop/cart_test.go", artifact.Behavior{Name: "Fake", OwnerType: "Cart", LineCount: 90})
-	test.Test = true
+	test := fileOf("shop/cart_test.go", artifact.Behavior{Name: "Fake", Signature: artifact.Signature{Receiver: artifact.Receiver{Type: "Cart"}}, Body: artifact.Body{Lines: 90}})
+	test.Role.Test = true
 	project := artifact.Assemble([]*artifact.Artifact{cart, more, test})
 
 	found := size.Detect(size.Allow(0, 0), project, cart)

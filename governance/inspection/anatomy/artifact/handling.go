@@ -230,3 +230,38 @@ type Handlings []Handling
 func (h Handlings) All() iter.Seq[Handling] {
 	return slices.Values(h)
 }
+
+// Traffic é o que um Behavior faz com coleções: as manipulações que aplica a campos, os campos que
+// entrega a outras funções, o que faz com os próprios parâmetros e o que devolve como está.
+type Traffic struct {
+	Handlings Handlings
+	Handovers Handovers
+	Intakes   Intakes  // Manipulações aplicadas aos próprios parâmetros
+	Forwards  Forwards // Parâmetros repassados como argumento a outras funções
+	Yields    Access   // Campo ou variável de pacote devolvido como está; zero quando não há
+}
+
+// isIdle informa se o comportamento não manipula nem entrega campo algum.
+func (t Traffic) isIdle() bool {
+	return len(t.Handlings)+len(t.Handovers) == 0
+}
+
+// allHandlings percorre as manipulações na ordem em que aparecem no código.
+func (t Traffic) allHandlings() iter.Seq[Handling] {
+	return t.Handlings.All()
+}
+
+// allHandovers percorre as entregas na ordem em que aparecem no código.
+func (t Traffic) allHandovers() iter.Seq[Handover] {
+	return t.Handovers.All()
+}
+
+// handles devolve as manipulações que o comportamento aplica ao parâmetro da posição dada.
+func (t Traffic) handles(position int) []HandlingKind {
+	return t.Intakes.At(position)
+}
+
+// passesOn percorre os repasses que o comportamento faz do parâmetro da posição dada.
+func (t Traffic) passesOn(position int) iter.Seq[Forward] {
+	return t.Forwards.From(position)
+}

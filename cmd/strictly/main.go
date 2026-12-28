@@ -79,15 +79,10 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	return exitError
 }
 
-// request is what a `check` command line asks for.
+// request is what a `check` command line asks for: the audit and the format of its output.
 type request struct {
-	target string
-	axioms []string
-	only   []string
+	scope  audit.Scope
 	format string
-	diff   diffMode
-	since  string
-	failOn verdict.Severity
 }
 
 // diffMode is how much of what changed an audit judges: nothing special, the changed files
@@ -138,12 +133,14 @@ func (t *threshold) Set(written string) error {
 	return nil
 }
 
-// modeSince makes --since ask for the changed files when no mode was written.
-func modeSince(mode diffMode, since string) diffMode {
-	if mode == diffOff && since != "" {
-		return diffFiles
+// since is the Diff the mode asks for, counting the changes from a commit. --since makes it ask
+// for the changed files when no mode was written.
+func (d *diffMode) since(commit string) audit.Diff {
+	mode := *d
+	if mode == diffOff && commit != "" {
+		mode = diffFiles
 	}
-	return mode
+	return audit.Diff{ChangedOnly: mode == diffFiles, NewOnly: mode == diffNew, Since: commit}
 }
 
 // IsBoolFlag lets --diff be written without a value.
@@ -181,7 +178,13 @@ func parseCheck(arguments []string) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	return request{target: targetAmong(paths), axioms: parseAxiomFilter(*axioms), only: parseAxiomFilter(*only), format: *format, diff: modeSince(diff, *since), since: *since, failOn: severity}, nil
+	scope := audit.Scope{
+		TargetPath: targetAmong(paths),
+		Axioms:     audit.Axioms{Enabled: parseAxiomFilter(*axioms), Only: parseAxiomFilter(*only)},
+		Diff:       diff.since(*since),
+		FailOn:     severity,
+	}
+	return request{scope: scope, format: *format}, nil
 }
 
 // joined folds --fail-on-warning, an alias of --fail-on=warning, into the threshold --fail-on
@@ -236,15 +239,7 @@ func runCheck(arguments []string, stdout, stderr io.Writer) int {
 	}
 
 	started := time.Now()
-	judgment, err := audit.Conduct(audit.Scope{
-		TargetPath:    asked.target,
-		EnabledAxioms: asked.axioms,
-		OnlyAxioms:    asked.only,
-		ChangedOnly:   asked.diff == diffFiles,
-		NewOnly:       asked.diff == diffNew,
-		Since:         asked.since,
-		FailOn:        asked.failOn,
-	})
+	judgment, err := audit.Conduct(asked.scope)
 	if err != nil {
 		fmt.Fprintf(stderr, "audit error: %v\n", err)
 		return exitError

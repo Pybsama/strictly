@@ -33,13 +33,10 @@ const FileName = ".strictly.yaml"
 // Charter holds the terms of an audit: which axioms apply and how strictly.
 // The zero Charter is the built-in default.
 type Charter struct {
-	disabled   exemptions
-	enabled    exemptions
-	grades     grades
-	level      string
-	dedicated  roster
+	board      switchboard
 	numbers    limits
 	vocabulary vocabulary
+	entrusted  entrustment
 	tests      bool
 }
 
@@ -141,6 +138,23 @@ func (r roster) custody(level string) (collections.Custody, error) {
 	return collections.Establish(level, r)
 }
 
+// entrustment is what a project wrote for first-class-collections: how strictly it applies, and
+// the structs with auxiliary fields it entrusts with a collection.
+type entrustment struct {
+	level     string
+	dedicated roster
+}
+
+// custody establishes the terms of first-class-collections as the project wrote them.
+func (e entrustment) custody() (collections.Custody, error) {
+	return e.dedicated.custody(e.level)
+}
+
+// dedicatedTypes returns a copy of the structs declared as First-Class Collections.
+func (e entrustment) dedicatedTypes() []artifact.Identity {
+	return e.dedicated.copy()
+}
+
 // grades holds the severity a project set for each axiom.
 type grades map[string]verdict.Severity
 
@@ -172,7 +186,7 @@ func (g grades) set(axiom string, written *string) error {
 // Severity says how much a violation of an axiom weighs in the Verdict, as the project set it
 // or, by default, as the specification of the axiom declares.
 func (c *Charter) Severity(axiom string) verdict.Severity {
-	return c.grades.of(axiom)
+	return c.board.severity(axiom)
 }
 
 // exemptions is the set of axioms a project switched off.
@@ -182,23 +196,68 @@ func (e exemptions) exempt(axiom string) {
 	e[axiom] = true
 }
 
+// switchboard holds what a project wrote under every axiom for the terms all of them accept:
+// whether the axiom applies, and how much its violations weigh.
+type switchboard struct {
+	disabled exemptions
+	enabled  exemptions
+	grades   grades
+}
+
+func newSwitchboard() switchboard {
+	return switchboard{disabled: exemptions{}, enabled: exemptions{}, grades: grades{}}
+}
+
+// enables reports whether an axiom applies: one the project did not switch off, and, for an
+// opt-in axiom, one it switched on.
+func (s switchboard) enables(axiom string) bool {
+	if catalog.IsOptIn(axiom) {
+		return s.enabled[axiom]
+	}
+	return !s.disabled[axiom]
+}
+
+// severity returns the severity of an axiom, as the project set it or as its specification declares.
+func (s switchboard) severity(axiom string) verdict.Severity {
+	return s.grades.of(axiom)
+}
+
+// set records the switches written for an axiom. A severity that names none is rejected, and then
+// nothing is recorded.
+func (s switchboard) set(axiom string, written switches) error {
+	if err := s.grades.set(axiom, written.Severity); err != nil {
+		return err
+	}
+	s.choose(axiom, written.Enabled)
+	return nil
+}
+
+// choose records what the project wrote for `enabled`; nothing written leaves the default.
+func (s switchboard) choose(axiom string, enabled *bool) {
+	if enabled == nil {
+		return
+	}
+	if *enabled {
+		s.enabled.exempt(axiom)
+		return
+	}
+	s.disabled.exempt(axiom)
+}
+
 // Enables reports whether an axiom applies to the project: one it did not switch off, and, for
 // an opt-in axiom, one it switched on.
 func (c *Charter) Enables(axiom string) bool {
-	if catalog.IsOptIn(axiom) {
-		return c.enabled[axiom]
-	}
-	return !c.disabled[axiom]
+	return c.board.enables(axiom)
 }
 
 // DedicatedTypes returns a copy of the structs with auxiliary fields declared as First-Class Collections.
 func (c *Charter) DedicatedTypes() []artifact.Identity {
-	return c.dedicated.copy()
+	return c.entrusted.dedicatedTypes()
 }
 
 // Custody establishes the terms of first-class-collections as the project configured them.
 func (c *Charter) Custody() (collections.Custody, error) {
-	return c.dedicated.custody(c.level)
+	return c.entrusted.custody()
 }
 
 // Kind is what a file is to an audit, as the Dialect that reads it tells.
@@ -312,7 +371,7 @@ func Parse(raw []byte) (Charter, error) {
 
 // charter turns the document into a Charter, reporting every invalid axiom entry at once.
 func (d document) charter() (Charter, error) {
-	terms := Charter{disabled: exemptions{}, enabled: exemptions{}, grades: grades{}, numbers: limits{}, tests: d.Tests}
+	terms := Charter{board: newSwitchboard(), numbers: limits{}, tests: d.Tests}
 	return terms, d.Axioms.adoptedBy(&terms)
 }
 
@@ -338,25 +397,12 @@ func (c *Charter) adopt(axiom string, node yaml.Node) error {
 	}
 	common, err := c.adoptTerms(axiom, raw)
 	if err == nil {
-		err = c.grades.set(axiom, common.Severity)
+		err = c.board.set(axiom, common)
 	}
 	if err != nil {
 		return fmt.Errorf("axiom %s: %w", axiom, err)
 	}
-	c.choose(axiom, common.Enabled)
 	return nil
-}
-
-// choose records what the project wrote for `enabled`; nothing written leaves the default.
-func (c *Charter) choose(axiom string, enabled *bool) {
-	if enabled == nil {
-		return
-	}
-	if *enabled {
-		c.enabled.exempt(axiom)
-		return
-	}
-	c.disabled.exempt(axiom)
 }
 
 func (c *Charter) adoptTerms(axiom string, raw []byte) (switches, error) {
@@ -422,8 +468,7 @@ func (c *Charter) adoptCollectionTerms(raw []byte) (switches, error) {
 		return switches{}, err
 	}
 	dedicated, err := terms.dedicatedTypes()
-	c.level = terms.Level
-	c.dedicated = dedicated
+	c.entrusted = entrustment{level: terms.Level, dedicated: dedicated}
 	return terms.switches, err
 }
 

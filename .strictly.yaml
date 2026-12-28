@@ -3,3 +3,7 @@ axioms:
     enabled: true
   calisthenics/no-abbreviations:
     enabled: true
+  calisthenics/max-instance-variables:
+    enabled: true
+    max_fields: 5
+    severity: error

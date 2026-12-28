@@ -19,11 +19,17 @@ const (
 // Block representa uma estrutura de controle de fluxo aninhada dentro de um Behavior.
 type Block struct {
 	Kind       BlockKind
-	HasElse    bool
-	ElseAt     Location
 	At         Location
 	Children   Blocks
-	ElseBranch *Block
+	ElseBranch *Block // O ramo else, situado onde começa o que vem depois da palavra else; nil quando não há
+}
+
+// Else devolve o ramo else do bloco, quando ele tem um.
+func (b Block) Else() (Block, bool) {
+	if b.ElseBranch == nil {
+		return Block{}, false
+	}
+	return *b.ElseBranch, true
 }
 
 // AllChildren percorre os blocos aninhados diretamente neste.

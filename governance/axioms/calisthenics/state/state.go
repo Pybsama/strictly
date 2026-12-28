@@ -34,7 +34,6 @@ func (l Limit) exceededBy(fields int) bool {
 
 // Breach é um struct com mais campos do que o limite.
 type Breach struct {
-	Axiom  string
 	Type   string
 	Fields int
 	Max    int
@@ -67,5 +66,5 @@ func (l Limit) judge(spec artifact.TypeSpec) []Breach {
 	if !l.exceededBy(fields) {
 		return nil
 	}
-	return []Breach{{Axiom: Axiom, Type: spec.Name, Fields: fields, Max: l.maxFields, At: spec.At}}
+	return []Breach{{Type: spec.Name, Fields: fields, Max: l.maxFields, At: spec.At}}
 }

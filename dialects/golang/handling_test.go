@@ -41,7 +41,7 @@ func handlingsOf(t *testing.T, behavior, body string) []string {
 	if err != nil {
 		t.Fatalf("unexpected parse error: %v", err)
 	}
-	handlings := findBehavior(t, art, behavior).Handlings
+	handlings := findBehavior(t, art, behavior).Traffic.Handlings
 	rendered := make([]string, 0, len(handlings))
 	for _, h := range handlings {
 		rendered = append(rendered, fmt.Sprintf("%s %s.%s", h.Kind, rootOf(h.Subject), strings.Join(h.Subject.Path, ".")))
@@ -328,21 +328,21 @@ type Cart struct {
 		t.Errorf("got package name %q, want shop", art.PackageName)
 	}
 	wantImports := []artifact.Import{{Path: "sync"}, {Alias: "billing", Path: "example.com/shop/money"}}
-	if fmt.Sprint(art.Imports) != fmt.Sprint(wantImports) {
-		t.Errorf("got imports %v, want %v", art.Imports, wantImports)
+	if fmt.Sprint(art.Contents.Imports) != fmt.Sprint(wantImports) {
+		t.Errorf("got imports %v, want %v", art.Contents.Imports, wantImports)
 	}
 
 	types := map[string]artifact.TypeSpec{}
-	for _, spec := range art.Types {
+	for _, spec := range art.Contents.Types {
 		types[spec.Name] = spec
 	}
-	if got := types["Items"]; got.Underlying.Shape != artifact.ShapeCollection || got.IsAlias {
+	if got := types["Items"]; got.Definition.Underlying.Shape != artifact.ShapeCollection || got.Definition.IsAlias {
 		t.Errorf("Items: got %+v, want a defined type over a collection", got)
 	}
-	if got := types["Lookup"]; got.Underlying.Shape != artifact.ShapeCollection || !got.IsAlias {
+	if got := types["Lookup"]; got.Definition.Underlying.Shape != artifact.ShapeCollection || !got.Definition.IsAlias {
 		t.Errorf("Lookup: got %+v, want an alias of a collection", got)
 	}
-	if got := findBehavior(t, art, "Push").OwnerType; got != "Stack" {
+	if got := findBehavior(t, art, "Push").OwnerType(); got != "Stack" {
 		t.Errorf("generic receiver: got owner %q, want Stack", got)
 	}
 
@@ -367,18 +367,15 @@ type Cart struct {
 		{"a", artifact.Named("", "int"), false},
 		{"b", artifact.Named("", "int"), false},
 	}
-	fields := types["Cart"].Fields
+	fields := types["Cart"].Definition.Fields
 	if len(fields) != len(want) {
 		t.Fatalf("got %d fields, want %d: %+v", len(fields), len(want), fields)
 	}
 	for i, w := range want {
 		got := fields[i]
-		if got.Name != w.name || got.Type != w.ref || got.IsEmbedded != w.embedded {
+		if got.Name != w.name || got.Type != w.ref || got.Kind.IsEmbedded() != w.embedded {
 			t.Errorf("field %d: got (%s, %+v, embedded=%v), want (%s, %+v, embedded=%v)",
-				i, got.Name, got.Type, got.IsEmbedded, w.name, w.ref, w.embedded)
-		}
-		if got.IsCollection != (w.ref.Shape == artifact.ShapeCollection) {
-			t.Errorf("field %s: IsCollection=%v disagrees with its shape", got.Name, got.IsCollection)
+				i, got.Name, got.Type, got.Kind.IsEmbedded(), w.name, w.ref, w.embedded)
 		}
 	}
 }
@@ -392,10 +389,10 @@ func exchangesOf(t *testing.T, behavior, body string) (intakes, handovers []stri
 		t.Fatalf("unexpected parse error: %v", err)
 	}
 	seen := findBehavior(t, art, behavior)
-	for _, intake := range seen.Intakes {
+	for _, intake := range seen.Traffic.Intakes {
 		intakes = append(intakes, fmt.Sprintf("%s #%d", intake.Kind, intake.Position))
 	}
-	for _, h := range seen.Handovers {
+	for _, h := range seen.Traffic.Handovers {
 		handovers = append(handovers, fmt.Sprintf("%s.%s => %s.%s @%d",
 			rootOf(h.Subject), strings.Join(h.Subject.Path, "."),
 			rootOf(h.Through), strings.Join(h.Through.Path, "."), h.Position))
@@ -602,7 +599,7 @@ func touch() {
 			"Copy": ".", "Later": ".", "Pairs": ".",
 		}
 		for name, yielded := range want {
-			access := findBehavior(t, art, name).Yields
+			access := findBehavior(t, art, name).Traffic.Yields
 			if got := access.Root.Name + "." + strings.Join(access.Path, "."); got != yielded {
 				t.Errorf("%s: got %q, want %q", name, got, yielded)
 			}
@@ -611,22 +608,22 @@ func touch() {
 
 	t.Run("a parameter passed on is a forward, a field passed on is a handover", func(t *testing.T) {
 		relay := findBehavior(t, art, "relay")
-		forwards := make([]string, 0, len(relay.Forwards))
-		for _, f := range relay.Forwards {
+		forwards := make([]string, 0, len(relay.Traffic.Forwards))
+		for _, f := range relay.Traffic.Forwards {
 			forwards = append(forwards, fmt.Sprintf("#%d => %s.%s @%d", f.Position, rootOf(f.Through), strings.Join(f.Through.Path, "."), f.To))
 		}
 		want := "[#1 => order(). @0 #1 => Cart.Take() @1 #1 => Store(). @0]"
 		if fmt.Sprint(forwards) != want {
 			t.Errorf("got  %v\nwant %s", forwards, want)
 		}
-		if len(relay.Handovers) != 1 || relay.Handovers[0].Subject.Path[0] != "items" {
-			t.Errorf("got handovers %+v, want only Cart.items", relay.Handovers)
+		if len(relay.Traffic.Handovers) != 1 || relay.Traffic.Handovers[0].Subject.Path[0] != "items" {
+			t.Errorf("got handovers %+v, want only Cart.items", relay.Traffic.Handovers)
 		}
 	})
 
 	t.Run("package variables are declared with their types", func(t *testing.T) {
-		declared := make([]string, 0, len(art.Variables))
-		for _, v := range art.Variables {
+		declared := make([]string, 0, len(art.Contents.Variables))
+		for _, v := range art.Contents.Variables {
 			declared = append(declared, fmt.Sprintf("%s:%s:%s", v.Name, v.Type.Shape, v.Type.Name))
 		}
 		want := "[registry:COLLECTION:Item shared:NAMED:Cart loaded:RESULT:Load limit:NAMED:int]"
@@ -636,7 +633,7 @@ func touch() {
 	})
 
 	t.Run("a handled name stands for the package variable, declared here, elsewhere or imported", func(t *testing.T) {
-		handlings := findBehavior(t, art, "touch").Handlings
+		handlings := findBehavior(t, art, "touch").Traffic.Handlings
 		handled := make([]string, 0, len(handlings))
 		for _, h := range handlings {
 			handled = append(handled, fmt.Sprintf("%s %s %s.%s", h.Kind, h.Subject.Root.Shape, h.Subject.Root.Qualifier, h.Subject.Root.Name))
@@ -649,19 +646,19 @@ func touch() {
 
 	t.Run("an interface declares its methods and iterators say what they deliver", func(t *testing.T) {
 		var stock artifact.TypeSpec
-		for _, spec := range art.Types {
+		for _, spec := range art.Contents.Types {
 			if spec.Name == "Stock" {
 				stock = spec
 			}
 		}
-		methods := make([]string, 0, len(stock.Methods))
-		for _, m := range stock.Methods {
+		methods := make([]string, 0, len(stock.Definition.Methods))
+		for _, m := range stock.Definition.Methods {
 			methods = append(methods, fmt.Sprintf("%s:%s:%s", m.Name, m.Result.Shape, m.Result.Name))
 		}
 		if want := "[Cart:NAMED:Cart Each:SEQUENCE:Item Close::]"; fmt.Sprint(methods) != want {
 			t.Errorf("got  %v\nwant %s", methods, want)
 		}
-		if got := findBehavior(t, art, "Pairs").Result; got != artifact.PairsOf(artifact.Named("", "Item")) {
+		if got := findBehavior(t, art, "Pairs").Signature.Result; got != artifact.PairsOf(artifact.Named("", "Item")) {
 			t.Errorf("got %+v, want pairs of Item", got)
 		}
 	})
@@ -750,7 +747,7 @@ type Shelf struct {
 				t.Fatalf("unexpected parse error: %v", err)
 			}
 			var got []string
-			for _, h := range findBehavior(t, art, "F").Handlings {
+			for _, h := range findBehavior(t, art, "F").Traffic.Handlings {
 				got = append(got, fmt.Sprintf("%s %s.%s", h.Kind, rootOf(h.Subject), strings.Join(h.Subject.Path, ".")))
 			}
 			if !slices.Equal(got, tt.want) {

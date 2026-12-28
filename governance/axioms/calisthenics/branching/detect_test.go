@@ -12,14 +12,14 @@ func TestDetect(t *testing.T) {
 
 	t.Run("compliant: guard clause with early return (no else)", func(t *testing.T) {
 		target := &artifact.Artifact{
-			Behaviors: []artifact.Behavior{
+			Contents: artifact.Contents{Behaviors: []artifact.Behavior{
 				{
 					Name: "Discount",
-					Blocks: []artifact.Block{
-						{Kind: artifact.BlockIf, HasElse: false, At: artifact.Location{Path: "pricing.go", Line: 8}},
-					},
+					Body: artifact.Body{Blocks: []artifact.Block{
+						{Kind: artifact.BlockIf, At: artifact.Location{Path: "pricing.go", Line: 8}},
+					}},
 				},
-			},
+			}},
 		}
 
 		if got := branching.Detect(policy, target); len(got) != 0 {
@@ -29,19 +29,18 @@ func TestDetect(t *testing.T) {
 
 	t.Run("violation: uses else keyword", func(t *testing.T) {
 		target := &artifact.Artifact{
-			Behaviors: []artifact.Behavior{
+			Contents: artifact.Contents{Behaviors: []artifact.Behavior{
 				{
 					Name: "Discount",
-					Blocks: []artifact.Block{
+					Body: artifact.Body{Blocks: []artifact.Block{
 						{
-							Kind:    artifact.BlockIf,
-							HasElse: true,
-							At:      artifact.Location{Path: "pricing.go", Line: 8},
-							ElseAt:  artifact.Location{Path: "pricing.go", Line: 10},
+							Kind:       artifact.BlockIf,
+							At:         artifact.Location{Path: "pricing.go", Line: 8},
+							ElseBranch: &artifact.Block{Kind: artifact.BlockIf, At: artifact.Location{Path: "pricing.go", Line: 10}},
 						},
-					},
+					}},
 				},
-			},
+			}},
 		}
 
 		got := branching.Detect(policy, target)
@@ -58,18 +57,19 @@ func TestDetect_ReportsEveryElseOfAChain(t *testing.T) {
 	// if a {} else if b {} else { if c {} else {} }
 	lastElse := artifact.Block{
 		Kind: artifact.BlockIf,
+		At:   artifact.Location{Line: 5},
 		Children: []artifact.Block{
-			{Kind: artifact.BlockIf, HasElse: true, ElseAt: artifact.Location{Line: 7}},
+			{Kind: artifact.BlockIf, ElseBranch: &artifact.Block{Kind: artifact.BlockIf, At: artifact.Location{Line: 7}}},
 		},
 	}
-	chained := artifact.Block{Kind: artifact.BlockIf, HasElse: true, ElseAt: artifact.Location{Line: 5}, ElseBranch: &lastElse}
+	chained := artifact.Block{Kind: artifact.BlockIf, At: artifact.Location{Line: 3}, ElseBranch: &lastElse}
 	target := &artifact.Artifact{
-		Behaviors: []artifact.Behavior{{
+		Contents: artifact.Contents{Behaviors: []artifact.Behavior{{
 			Name: "Pick",
-			Blocks: []artifact.Block{
-				{Kind: artifact.BlockIf, HasElse: true, ElseAt: artifact.Location{Line: 3}, ElseBranch: &chained},
-			},
-		}},
+			Body: artifact.Body{Blocks: []artifact.Block{
+				{Kind: artifact.BlockIf, ElseBranch: &chained},
+			}},
+		}}},
 	}
 
 	got := branching.Detect(branching.GuardClausesOnly(), target)
