@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/diurnel/strictly/governance/axioms/calisthenics/collections"
+	"github.com/diurnel/strictly/governance/compliance/auditing/catalog"
 	"github.com/diurnel/strictly/governance/compliance/auditing/charter"
+	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
@@ -80,6 +82,70 @@ func TestParse_ReadsWhetherTestsAreJudged(t *testing.T) {
 	}
 }
 
+func TestParse_ReadsTheSeverityOfEachAxiom(t *testing.T) {
+	terms, err := charter.Parse([]byte(`
+axioms:
+  calisthenics/no-else:
+    severity: warning
+  demeter/train-wreck:
+    max_depth: 2
+    severity: notice
+  calisthenics/first-class-collections:
+    level: restrictive
+    severity: error
+  calisthenics/max-instance-variables:
+    enabled: true
+    max_fields: 3
+    severity: warning
+  calisthenics/small-entities:
+    severity: notice
+  calisthenics/no-abbreviations:
+    allowed: [tx]
+    severity: warning
+  calisthenics/one-level-indentation:
+    enabled: true
+`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := map[string]verdict.Severity{
+		"calisthenics/no-else":                 verdict.Warning,
+		"demeter/train-wreck":                  verdict.Notice,
+		"calisthenics/first-class-collections": verdict.Error,
+		"calisthenics/max-instance-variables":  verdict.Warning,
+		"calisthenics/small-entities":          verdict.Notice,
+		"calisthenics/no-abbreviations":        verdict.Warning,
+	}
+	for axiom, severity := range want {
+		if got := terms.Severity(axiom); got != severity {
+			t.Errorf("%s: got %v, want %v", axiom, got, severity)
+		}
+	}
+	if !terms.Enables("calisthenics/no-else") || terms.Enables("calisthenics/small-entities") {
+		t.Error("a severity must not switch an axiom on or off")
+	}
+}
+
+func TestSeverity_DefaultsToTheSpecification(t *testing.T) {
+	terms, err := charter.Parse([]byte("axioms:\n  calisthenics/no-else:\n    enabled: true\n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, axiom := range catalog.AvailableAxioms() {
+		want, err := catalog.DefaultSeverity(axiom)
+		if err != nil {
+			t.Fatalf("%s: %v", axiom, err)
+		}
+		if got := terms.Severity(axiom); got != want {
+			t.Errorf("%s: got %v, want the default_severity of its specification, %v", axiom, got, want)
+		}
+		var zero charter.Charter
+		if got := zero.Severity(axiom); got != want {
+			t.Errorf("%s: the built-in Charter gives %v, want %v", axiom, got, want)
+		}
+	}
+}
+
 func TestParse_DefaultsWhenEmpty(t *testing.T) {
 	for _, raw := range []string{"", "# only a comment\n", "axioms:\n"} {
 		terms, err := charter.Parse([]byte(raw))
@@ -109,6 +175,9 @@ func TestParse_RejectsWhatItDoesNotUnderstand(t *testing.T) {
 		{"max_depth on an axiom that has no depth", "axioms:\n  calisthenics/no-else:\n    max_depth: 2\n", "max_depth"},
 		{"tests that is not a boolean", "tests: sometimes\n", "sometimes"},
 		{"malformed yaml", "axioms: [\n", "yaml"},
+		{"unknown severity", "axioms:\n  calisthenics/no-else:\n    severity: info\n", `unknown severity "info" (want error, warning or notice)`},
+		{"unknown severity beside parameters", "axioms:\n  demeter/train-wreck:\n    max_depth: 2\n    severity: fatal\n", "axiom demeter/train-wreck: unknown severity"},
+		{"severity that is not a word", "axioms:\n  calisthenics/no-else:\n    severity: [error]\n", "yaml"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

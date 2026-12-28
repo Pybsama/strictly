@@ -18,14 +18,15 @@ import (
 )
 
 // Scope is what an Audit is asked to judge: a path, optionally an explicit selection of axioms,
-// and optionally only what changed since a commit.
+// optionally only what changed since a commit, and the severity from which a Violation rejects.
 type Scope struct {
 	TargetPath    string
 	EnabledAxioms Selection
-	OnlyAxioms    Selection // When not empty, the audit enforces these axioms and no other
-	ChangedOnly   bool      // Judge only the files that changed
-	NewOnly       bool      // Judge everything and report only the Violations the change brought
-	Since         string    // The commit to compare with; empty for the last commit
+	OnlyAxioms    Selection        // When not empty, the audit enforces these axioms and no other
+	ChangedOnly   bool             // Judge only the files that changed
+	NewOnly       bool             // Judge everything and report only the Violations the change brought
+	Since         string           // The commit to compare with; empty for the last commit
+	FailOn        verdict.Severity // The mildest severity that rejects; the zero value fails on errors only
 }
 
 // files lists what the Scope asks to judge, among the files the audit covers.
@@ -80,11 +81,19 @@ func (s Scope) judge(terms *charter.Charter) (verdict.Verdict, error) {
 	if err != nil {
 		return verdict.Verdict{}, err
 	}
-	violations := append(heard.violations(), acrossProject...)
+	violations := graded(append(heard.violations(), acrossProject...), terms)
 	omissions := append(heard.omissions(), unread...)
 
 	slices.SortFunc(violations, byLocation)
-	return verdict.Issue(len(inspected), violations, distinct(omissions)), nil
+	return verdict.Issue(len(inspected), violations, distinct(omissions)).FailingAt(scope.FailOn), nil
+}
+
+// graded gives every Violation the severity its axiom has under the terms of a Charter.
+func graded(found []verdict.Violation, terms *charter.Charter) []verdict.Violation {
+	for i := range found {
+		found[i].Severity = terms.Severity(found[i].Axiom)
+	}
+	return found
 }
 
 // distinct sorts the omissions by path and keeps one per file: a target file that could not be

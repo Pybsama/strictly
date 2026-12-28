@@ -49,7 +49,7 @@ func TestParseCheck(t *testing.T) {
 		args []string
 		want string // rendered request, or "error: <fragment>"
 	}{
-		{"defaults", nil, ". [] human"},
+		{"defaults", nil, ". [] human []   error"},
 		{"path only", []string{"pkg"}, "pkg [] human"},
 		{"flags before the path", []string{"--format=agent", "--axioms=demeter", "pkg"}, "pkg [demeter] agent"},
 		{"flags after the path", []string{"pkg", "--format=agent", "--axioms=demeter"}, "pkg [demeter] agent"},
@@ -60,6 +60,15 @@ func TestParseCheck(t *testing.T) {
 		{"new violations", []string{"pkg", "--diff=new"}, "pkg [] human [] new"},
 		{"changes since a commit", []string{"--since=main"}, ". [] human [] files main"},
 		{"new violations since a commit", []string{"--diff=new", "--since", "v1"}, ". [] human [] new v1"},
+		{"fail on warnings", []string{"--fail-on=warning", "pkg"}, "pkg [] human []   warning"},
+		{"fail on errors", []string{"pkg", "--fail-on", "error"}, "pkg [] human []   error"},
+		{"fail on warnings by the alias", []string{"--fail-on-warning", "pkg"}, "pkg [] human []   warning"},
+		{"the alias agrees with fail on warnings", []string{"--fail-on=warning", "--fail-on-warning"}, ". [] human []   warning"},
+		{"the alias turned off", []string{"--fail-on=warning", "--fail-on-warning=false"}, ". [] human []   warning"},
+		{"the alias turned off alone", []string{"--fail-on-warning=false"}, ". [] human []   error"},
+		{"the alias contradicts fail on errors", []string{"--fail-on-warning", "--fail-on=error"}, "error: --fail-on-warning and --fail-on=error"},
+		{"fail on notices", []string{"--fail-on=notice"}, "error: invalid"},
+		{"unknown threshold", []string{"--fail-on=never"}, "error: invalid"},
 		{"unknown diff mode", []string{"--diff=words"}, "error: invalid"},
 		{"two paths", []string{"a", "b"}, "error: check takes one path"},
 		{"unknown format", []string{"--format=json"}, "error: unknown format"},
@@ -68,7 +77,7 @@ func TestParseCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			asked, err := parseCheck(tt.args)
-			got := fmt.Sprintf("%s %v %s %v %s %s", asked.target, asked.axioms, asked.format, asked.only, asked.diff, asked.since)
+			got := fmt.Sprintf("%s %v %s %v %s %s %s", asked.target, asked.axioms, asked.format, asked.only, asked.diff, asked.since, asked.failOn)
 			if err != nil {
 				got = "error: " + err.Error()
 			}
@@ -97,14 +106,14 @@ func TestRun_Check(t *testing.T) {
 
 	t.Run("rejected exits 1", func(t *testing.T) {
 		code, stdout, _ := execute("check", rejected)
-		if code != 1 || !strings.Contains(stdout, "REJECTED: 1 violation(s) across 1 artifact(s)") {
+		if code != 1 || !strings.Contains(stdout, "REJECTED: 1 error(s), 0 warning(s), 0 notice(s) across 1 artifact(s)") {
 			t.Errorf("got code %d, stdout %q", code, stdout)
 		}
 	})
 
 	t.Run("a flag after the path is honoured", func(t *testing.T) {
 		code, stdout, _ := execute("check", rejected, "--format=agent")
-		if code != 1 || !strings.Contains(stdout, "cart.go:9|calisthenics/first-class-collections|") || strings.Contains(stdout, "REJECTED") {
+		if code != 1 || !strings.Contains(stdout, "cart.go:9|error|calisthenics/first-class-collections|") || strings.Contains(stdout, "REJECTED") {
 			t.Errorf("got code %d, stdout %q", code, stdout)
 		}
 	})
@@ -131,7 +140,7 @@ func TestRun_Check(t *testing.T) {
 
 	t.Run("the agent format reports an omission on stdout", func(t *testing.T) {
 		code, stdout, stderr := execute("check", "--format=agent", incomplete)
-		if code != 2 || !strings.Contains(stdout, "broken.go:1|audit/incomplete|not inspected: ") || stderr != "" {
+		if code != 2 || !strings.Contains(stdout, "broken.go:1|error|audit/incomplete|not inspected: ") || stderr != "" {
 			t.Errorf("got code %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
@@ -145,6 +154,9 @@ func TestRun_Check(t *testing.T) {
 			{"check", approved, "--diff"},
 			{"check", approved, "--axioms=demeter", "--only=demeter"},
 			{"check", approved, "--only=nonsense"},
+			{"check", approved, "--fail-on=notice"},
+			{"check", approved, "--fail-on=never"},
+			{"check", approved, "--fail-on=error", "--fail-on-warning"},
 			{"check", workspace(t, map[string]string{"docs/README.md": "# no code\n"})},
 			{"unknown"},
 			{},
@@ -152,6 +164,114 @@ func TestRun_Check(t *testing.T) {
 			if code, stdout, stderr := execute(args...); code != 2 || stderr == "" || stdout != "" {
 				t.Errorf("%v: got code %d, stdout %q, stderr %q", args, code, stdout, stderr)
 			}
+		}
+	})
+}
+
+// labelSource holds one else, a violation of calisthenics/no-else.
+const labelSource = `package ledger
+
+func label(n int) string {
+	if n > 9 {
+		return "big"
+	} else {
+		return "small"
+	}
+}
+`
+
+// countSource nests a block in another, a violation of calisthenics/one-level-indentation.
+const countSource = `package ledger
+
+func count(rows []int) int {
+	total := 0
+	for _, row := range rows {
+		if row > 0 {
+			total++
+		}
+	}
+	return total
+}
+`
+
+// gradedCharter keeps first-class-collections an error, and makes no-else a warning and
+// one-level-indentation a notice.
+const gradedCharter = `axioms:
+  calisthenics/no-else:
+    severity: warning
+  calisthenics/one-level-indentation:
+    severity: notice
+`
+
+func TestRun_CheckGradesEachViolation(t *testing.T) {
+	all := workspace(t, map[string]string{
+		"cart/cart.go": cartSource, "ledger/label.go": labelSource, "ledger/count.go": countSource, ".strictly.yaml": gradedCharter,
+	})
+	lenient := workspace(t, map[string]string{"ledger/label.go": labelSource, "ledger/count.go": countSource, ".strictly.yaml": gradedCharter})
+
+	t.Run("the human format leads each violation with its severity", func(t *testing.T) {
+		code, stdout, _ := execute("check", all)
+		for _, want := range []string{
+			"[error] [calisthenics/first-class-collections] " + filepath.Join(all, "cart", "cart.go") + ":9:",
+			"[notice] [calisthenics/one-level-indentation] " + filepath.Join(all, "ledger", "count.go") + ":6:",
+			"[warning] [calisthenics/no-else] " + filepath.Join(all, "ledger", "label.go") + ":6:",
+			"REJECTED: 1 error(s), 1 warning(s), 1 notice(s) across 3 artifact(s)",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("stdout lacks %q:\n%s", want, stdout)
+			}
+		}
+		if code != 1 {
+			t.Errorf("got code %d, want an error to reject", code)
+		}
+	})
+
+	t.Run("the agent format carries the severity after the location", func(t *testing.T) {
+		code, stdout, _ := execute("check", all, "--format=agent")
+		want := filepath.Join(all, "cart", "cart.go") + ":9|error|calisthenics/first-class-collections|"
+		if code != 1 || !strings.Contains(stdout, want) ||
+			!strings.Contains(stdout, "count.go:6|notice|calisthenics/one-level-indentation|") ||
+			!strings.Contains(stdout, "label.go:6|warning|calisthenics/no-else|") {
+			t.Errorf("got code %d, stdout %q", code, stdout)
+		}
+	})
+
+	t.Run("warnings and notices approve by default, and say so", func(t *testing.T) {
+		code, stdout, _ := execute("check", lenient)
+		if code != 0 || !strings.Contains(stdout, "APPROVED: 2 artifacts inspected in ") ||
+			!strings.Contains(stdout, " with 0 error(s), 1 warning(s), 1 notice(s).") {
+			t.Errorf("got code %d, stdout %q", code, stdout)
+		}
+	})
+
+	t.Run("a warning rejects with --fail-on=warning, a notice never does", func(t *testing.T) {
+		code, stdout, _ := execute("check", lenient, "--fail-on=warning")
+		if code != 1 || !strings.Contains(stdout, "REJECTED: 0 error(s), 1 warning(s), 1 notice(s) across 2 artifact(s)") {
+			t.Errorf("got code %d, stdout %q", code, stdout)
+		}
+		code, stdout, _ = execute("check", lenient, "--fail-on=warning", "--only=calisthenics/one-level-indentation")
+		if code != 0 || !strings.Contains(stdout, " with 0 error(s), 0 warning(s), 1 notice(s).") {
+			t.Errorf("notice only: got code %d, stdout %q", code, stdout)
+		}
+	})
+
+	t.Run("--fail-on-warning is --fail-on=warning", func(t *testing.T) {
+		for _, args := range [][]string{{"--fail-on-warning"}, {"--fail-on=warning", "--fail-on-warning"}} {
+			code, stdout, _ := execute(append([]string{"check", lenient}, args...)...)
+			if code != 1 || !strings.Contains(stdout, "REJECTED: 0 error(s), 1 warning(s), 1 notice(s) across 2 artifact(s)") {
+				t.Errorf("%v: got code %d, stdout %q", args, code, stdout)
+			}
+		}
+		code, stdout, _ := execute("check", lenient, "--fail-on-warning", "--only=calisthenics/one-level-indentation")
+		if code != 0 || !strings.Contains(stdout, " with 0 error(s), 0 warning(s), 1 notice(s).") {
+			t.Errorf("notice only: got code %d, stdout %q", code, stdout)
+		}
+	})
+
+	t.Run("--fail-on-warning contradicts --fail-on=error", func(t *testing.T) {
+		code, stdout, stderr := execute("check", lenient, "--fail-on-warning", "--fail-on=error")
+		if code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage error: --fail-on-warning and --fail-on=error ") {
+			t.Errorf("got code %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
 }

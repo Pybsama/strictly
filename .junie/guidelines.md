@@ -9,7 +9,7 @@
 ## 2. Hard Technical Constraints
 1. **Zero CGO (`CGO_ENABLED=0`):** The binary MUST compile statically across Linux, macOS, and Windows with `CGO_ENABLED=0`. Use Go's standard library (`go/ast`, `go/parser`) for Go and pure-Go runtimes (such as `wazero` for Tree-sitter WASM grammars) for other languages. Never introduce C compiler dependencies.
 2. **Millisecond Speed & Low RAM:** Process files in streaming fashion using bounded worker pools (`runtime.NumCPU()`). All axiom evaluations MUST run in O(N) relative to AST/IR nodes.
-3. **Token-Optimized Agent Output:** `--format=agent` MUST emit strictly one line per violation (`<path>:<line>|<axiom-id>|<concise-guidance>`) with zero decorative prose to minimize LLM context usage.
+3. **Token-Optimized Agent Output:** `--format=agent` MUST emit strictly one line per violation (`<path>:<line>|<severity>|<axiom-id>|<concise-guidance>`) with zero decorative prose to minimize LLM context usage.
 
 ---
 

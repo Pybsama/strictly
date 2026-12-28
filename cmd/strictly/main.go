@@ -33,6 +33,7 @@ const usage = `strictly — Deterministic architectural & design guardrail for A
 Usage:
   strictly check [path] [--axioms=all|id1,id2 | --only=id1,id2]
                  [--format=human|agent] [--diff[=files|new]] [--since=<commit>]
+                 [--fail-on=error|warning | --fail-on-warning]
 
   --axioms  add axioms to the ones the configuration enables, by id or by
             category; all adds every axiom, the opt-in ones included
@@ -42,13 +43,18 @@ Usage:
             and reports only the violations that were not there before
   --since   with --diff, count the changes from where the branch left this
             commit (a branch, a tag or a hash) instead of from the last commit
+  --fail-on the mildest severity that rejects: error (default) or warning.
+            Each axiom has a severity (error, warning or notice), set under
+            the axiom in .strictly.yaml; a notice never rejects
+  --fail-on-warning
+            the same as --fail-on=warning; with --fail-on=error, a usage error
   strictly explain <axiom-id>
   strictly axioms
 
 Exit codes:
-  0  approved: everything was inspected and no violation was found
-  1  rejected: at least one violation was found
-  2  error: bad usage, nothing to inspect, or files that could not be inspected and no violation found`
+  0  approved: everything was inspected and no violation reaches --fail-on
+  1  rejected: at least one violation reaches --fail-on
+  2  error: bad usage, nothing to inspect, or files that could not be inspected and no violation reaching --fail-on`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -81,6 +87,7 @@ type request struct {
 	format string
 	diff   diffMode
 	since  string
+	failOn verdict.Severity
 }
 
 // diffMode is how much of what changed an audit judges: nothing special, the changed files
@@ -113,6 +120,24 @@ func (d *diffMode) Set(written string) error {
 	return nil
 }
 
+// threshold is the mildest severity that rejects the audit, as --fail-on writes it.
+type threshold verdict.Severity
+
+// String is the threshold as it is written on the command line.
+func (t *threshold) String() string {
+	return verdict.Severity(*t).String()
+}
+
+// Set reads --fail-on=error and --fail-on=warning. A notice never rejects, so it is no threshold.
+func (t *threshold) Set(written string) error {
+	severity, err := verdict.ParseSeverity(written)
+	if err != nil || severity == verdict.Notice {
+		return fmt.Errorf("unknown threshold %q (want %q or %q)", written, verdict.Error, verdict.Warning)
+	}
+	*t = threshold(severity)
+	return nil
+}
+
 // modeSince makes --since ask for the changed files when no mode was written.
 func modeSince(mode diffMode, since string) diffMode {
 	if mode == diffOff && since != "" {
@@ -138,6 +163,9 @@ func parseCheck(arguments []string) (request, error) {
 	flags.Var(&diff, "diff", "Judge only what changed since the last commit: files (default) or new")
 
 	since := flags.String("since", "", "With --diff, the commit to count the changes from")
+	var failOn threshold
+	flags.Var(&failOn, "fail-on", "The mildest severity that rejects: error (default) or warning")
+	failOnWarning := flags.Bool("fail-on-warning", false, "Same as --fail-on=warning")
 
 	paths, err := positionals(flags, arguments)
 	if err != nil {
@@ -149,7 +177,30 @@ func parseCheck(arguments []string) (request, error) {
 	if *format != formatHuman && *format != formatAgent {
 		return request{}, fmt.Errorf("unknown format %q (want %q or %q)", *format, formatHuman, formatAgent)
 	}
-	return request{target: targetAmong(paths), axioms: parseAxiomFilter(*axioms), only: parseAxiomFilter(*only), format: *format, diff: modeSince(diff, *since), since: *since}, nil
+	severity, err := failOn.joined(*failOnWarning, written(flags, "fail-on"))
+	if err != nil {
+		return request{}, err
+	}
+	return request{target: targetAmong(paths), axioms: parseAxiomFilter(*axioms), only: parseAxiomFilter(*only), format: *format, diff: modeSince(diff, *since), since: *since, failOn: severity}, nil
+}
+
+// joined folds --fail-on-warning, an alias of --fail-on=warning, into the threshold --fail-on
+// wrote. The alias contradicts a --fail-on written as error. --fail-on-warning=false is no alias.
+func (t *threshold) joined(failOnWarning, failOnWritten bool) (verdict.Severity, error) {
+	if !failOnWarning {
+		return verdict.Severity(*t), nil
+	}
+	if failOnWritten && verdict.Severity(*t) != verdict.Warning {
+		return 0, fmt.Errorf("--fail-on-warning and --fail-on=%s ask for different thresholds: use one of them", t)
+	}
+	return verdict.Warning, nil
+}
+
+// written reports whether the command line set the flag of that name.
+func written(flags *flag.FlagSet, name string) bool {
+	found := false
+	flags.Visit(func(set *flag.Flag) { found = found || set.Name == name })
+	return found
 }
 
 // positionals parses the flags and returns the arguments that are not flags. The flag package
@@ -192,6 +243,7 @@ func runCheck(arguments []string, stdout, stderr io.Writer) int {
 		ChangedOnly:   asked.diff == diffFiles,
 		NewOnly:       asked.diff == diffNew,
 		Since:         asked.since,
+		FailOn:        asked.failOn,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "audit error: %v\n", err)
@@ -248,18 +300,19 @@ func render(judgment verdict.Verdict, format string, elapsed time.Duration, stdo
 const incompleteAxiom = "audit/incomplete"
 
 // renderForAgent prints the ultra-compact output: ~15 tokens per line to preserve LLM context window.
+// A file that could not be inspected keeps the approval away, so it is written as an error.
 func renderForAgent(judgment verdict.Verdict, stdout io.Writer) {
 	for viol := range judgment.AllViolations() {
-		fmt.Fprintf(stdout, "%s:%d|%s|%s\n", viol.At.Path, viol.At.Line, viol.Axiom, viol.Guidance)
+		fmt.Fprintf(stdout, "%s:%d|%s|%s|%s\n", viol.At.Path, viol.At.Line, viol.Severity, viol.Axiom, viol.Guidance)
 	}
 	for omitted := range judgment.AllOmissions() {
-		fmt.Fprintf(stdout, "%s:1|%s|not inspected: %s\n", omitted.Path, incompleteAxiom, omitted.Reason)
+		fmt.Fprintf(stdout, "%s:1|%s|%s|not inspected: %s\n", omitted.Path, verdict.Error, incompleteAxiom, omitted.Reason)
 	}
 }
 
 func renderForHuman(judgment verdict.Verdict, elapsed time.Duration, stdout, stderr io.Writer) {
 	for viol := range judgment.AllViolations() {
-		fmt.Fprintf(stdout, "[%s] %s:%d:%d — %s\n", viol.Axiom, viol.At.Path, viol.At.Line, viol.At.Column, viol.Guidance)
+		fmt.Fprintf(stdout, "[%s] [%s] %s:%d:%d — %s\n", viol.Severity, viol.Axiom, viol.At.Path, viol.At.Line, viol.At.Column, viol.Guidance)
 	}
 	for omitted := range judgment.AllOmissions() {
 		fmt.Fprintf(stderr, "warning: %s was not inspected: %s\n", omitted.Path, omitted.Reason)

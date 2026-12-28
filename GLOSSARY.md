@@ -21,11 +21,15 @@ A single occurrence of code contradicting an **Axiom**, described in that Axiom'
 _Avoid_: Issue, finding, offense
 
 **Violation**:
-A **Breach** as recorded in a **Verdict**: where it occurred, which **Axiom** it contradicts, and how to resolve it.
+A **Breach** as recorded in a **Verdict**: where it occurred, which **Axiom** it contradicts, its **Severity**, and how to resolve it.
 _Avoid_: Error, problem
 
+**Severity**:
+How much a **Violation** weighs in the **Verdict**: an error rejects it, a warning rejects it only when the **Audit** fails on warnings, and a notice is reported and never rejects. Each **Axiom** has one, set by the **Charter** or, by default, by its specification.
+_Avoid_: Level, priority, importance
+
 **Verdict**:
-The final judgment of an audit: incomplete when any file could not be inspected, otherwise approved when it holds no **Violations** and rejected when it does.
+The final judgment of an audit: rejected when it holds a **Violation** whose **Severity** reaches the failing threshold (errors by default), otherwise incomplete when any file could not be inspected, and approved when everything was.
 _Avoid_: Result, report
 
 **Omission**:
@@ -33,7 +37,7 @@ A file an **Audit** needed and could not inspect, recorded in the **Verdict** wi
 _Avoid_: Skipped file, warning, parse error
 
 **Charter**:
-The terms a project sets for its **Audits**: which **Axioms** apply and how strictly.
+The terms a project sets for its **Audits**: which **Axioms** apply, how strictly, and with which **Severity**.
 _Avoid_: Config, settings
 
 **Project**:

@@ -29,22 +29,35 @@ strictly check --diff               # only the files that changed since the last
 strictly check --diff=new           # only the violations your change brought
 strictly check --diff=new --since=origin/main   # the same, for a whole branch or pull request
 strictly check --format=agent       # one compact line per violation, for an AI agent
+strictly check --fail-on=warning    # warnings reject too, not only errors
+strictly check --fail-on-warning    # the same, as a plain flag
 strictly axioms                     # list the axioms
 strictly explain demeter/train-wreck   # print the specification of an axiom
 ```
 
-A violation names the file, the line, the axiom and what to do:
+A violation names its severity, the axiom, the file, the line and what to do:
 
 ```
-[calisthenics/no-else] cart/cart.go:14:9 — ...
+[error] [calisthenics/no-else] cart/cart.go:14:9 — ...
+[warning] [calisthenics/one-level-indentation] cart/cart.go:30:3 — ...
+
+REJECTED: 1 error(s), 1 warning(s), 0 notice(s) across 12 artifact(s) in 8ms.
 ```
 
-The agent format is `<path>:<line>|<axiom-id>|<guidance>`.
+The agent format is `<path>:<line>|<severity>|<axiom-id>|<guidance>`.
+
+Each axiom has a severity, `error` unless your configuration says otherwise:
+
+| Severity | Reported | Rejects |
+|---|---|---|
+| `error` | yes | yes |
+| `warning` | yes | only with `--fail-on=warning` |
+| `notice` | yes | never |
 
 | Exit code | Meaning |
 |---|---|
-| `0` | Approved: everything was inspected and no violation was found |
-| `1` | Rejected: at least one violation was found |
+| `0` | Approved: everything was inspected and no violation rejects |
+| `1` | Rejected: at least one error, or one warning with `--fail-on=warning` |
 | `2` | Bad usage, nothing to inspect, or files that could not be inspected |
 
 ## Axioms
@@ -82,7 +95,7 @@ strictly check --only=demeter/train-wreck              # enforce this axiom and 
 
 ## Configuration
 
-Strictly reads `.strictly.yaml` at the root of the Git repository. Without the file, the defaults apply. An unknown key is an error.
+Strictly reads `.strictly.yaml` at the root of the Git repository. Without the file, the defaults apply. An unknown key is an error. Every axiom takes `enabled` and `severity` (`error`, `warning` or `notice`) besides its own parameters.
 
 ```yaml
 tests: false   # true also audits _test.go files
@@ -95,6 +108,7 @@ axioms:
   calisthenics/no-else:
     enabled: false
   calisthenics/first-class-collections:
+    severity: warning         # reported; rejects only with --fail-on=warning
     level: default            # or restrictive
     dedicated:
       - github.com/acme/shop/cart.Cart
@@ -119,7 +133,7 @@ axioms:
 strictly check --diff
 ```
 
-`--diff` judges each changed file whole, old violations included. On a code base that already has violations, use `--diff=new`: it reports only the ones your change brought, wherever they show up.
+Only errors stop the commit; add `--fail-on=warning` for warnings to stop it too. `--diff` judges each changed file whole, old violations included. On a code base that already has violations, use `--diff=new`: it reports only the ones your change brought, wherever they show up.
 
 ```sh
 #!/bin/sh

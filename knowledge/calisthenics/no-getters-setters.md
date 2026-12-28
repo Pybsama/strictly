@@ -1,7 +1,7 @@
 ---
 id: calisthenics/no-getters-setters
 category: calisthenics
-default_severity: warning
+default_severity: error
 default_enabled: false
 ir_requirements:
   - Behavior
@@ -51,6 +51,7 @@ axioms:
 ```
 
 - `enabled` (bool, default: `false`): the axiom is opt-in. It applies when the project sets `enabled: true`, or when the command line names it (`--axioms=calisthenics/no-getters-setters`, `--axioms=calisthenics` or `--axioms=all`).
+- `severity` (`error` | `warning` | `notice`, default: `error`, the `default_severity` of the frontmatter): how much a violation weighs in the verdict. An `error` rejects the audit, a `warning` rejects it only with `--fail-on=warning`, and a `notice` is reported and never rejects.
 
 ## 5. Refactoring Guide (For AI Agents & Developers)
 Find the callers of the getter, see what they do with the value, and move that behavior into the type. Replace a setter with a method that names the change and keeps the rules.

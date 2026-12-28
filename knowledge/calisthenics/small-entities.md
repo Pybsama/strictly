@@ -1,7 +1,7 @@
 ---
 id: calisthenics/small-entities
 category: calisthenics
-default_severity: warning
+default_severity: error
 default_enabled: false
 ir_requirements:
   - TypeSpec
@@ -48,6 +48,7 @@ axioms:
 ```
 
 - `enabled` (bool, default: `false`): the axiom is opt-in. It applies when the project sets `enabled: true`, or when the command line names it (`--axioms=calisthenics/small-entities`, `--axioms=calisthenics` or `--axioms=all`).
+- `severity` (`error` | `warning` | `notice`, default: `error`, the `default_severity` of the frontmatter): how much a violation weighs in the verdict. An `error` rejects the audit, a `warning` rejects it only with `--fail-on=warning`, and a `notice` is reported and never rejects.
 - `max_lines` (int, default: `50`): the most lines a type may have, its methods included. A value below `1` is rejected.
 - `max_files` (int, default: `10`): the most files a package may have. A value below `1` is rejected.
 

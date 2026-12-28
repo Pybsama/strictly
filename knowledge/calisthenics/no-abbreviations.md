@@ -1,7 +1,7 @@
 ---
 id: calisthenics/no-abbreviations
 category: calisthenics
-default_severity: warning
+default_severity: error
 default_enabled: false
 ir_requirements:
   - TypeSpec
@@ -61,6 +61,7 @@ axioms:
 ```
 
 - `enabled` (bool, default: `false`): the axiom is opt-in. It applies when the project sets `enabled: true`, or when the command line names it (`--axioms=calisthenics/no-abbreviations`, `--axioms=calisthenics` or `--axioms=all`).
+- `severity` (`error` | `warning` | `notice`, default: `error`, the `default_severity` of the frontmatter): how much a violation weighs in the verdict. An `error` rejects the audit, a `warning` rejects it only with `--fail-on=warning`, and a `notice` is reported and never rejects.
 - `min_length` (int, default: `3`): the fewest characters a name may have without being allowed. A value below `1` is rejected.
 - `allowed` (list of words, default: empty): words the project accepts, added to the allowed short names. An allowed word is accepted as a whole name and as a word inside one, whatever the other lists say.
 - `forbidden` (list of words, default: empty): abbreviations the project rejects, added to the known ones.

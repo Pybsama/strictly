@@ -3,10 +3,12 @@
 package catalog
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
 
+	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 	"github.com/diurnel/strictly/knowledge"
 )
 
@@ -40,8 +42,42 @@ func IsOptIn(axiomID string) bool {
 	if err != nil {
 		return false
 	}
-	frontmatter, _, _ := strings.Cut(strings.TrimPrefix(string(doc), "---"), "\n---")
-	return strings.Contains(frontmatter+"\n", optInMarker)
+	return strings.Contains(frontmatterOf(string(doc))+"\n", optInMarker)
+}
+
+// frontmatterOf returns the frontmatter of a specification: what lies between its two `---` lines.
+func frontmatterOf(doc string) string {
+	frontmatter, _, _ := strings.Cut(strings.TrimPrefix(doc, "---"), "\n---")
+	return frontmatter
+}
+
+// severityKey opens the frontmatter line that holds the default severity of an axiom.
+const severityKey = "\ndefault_severity:"
+
+// DefaultSeverity returns the severity an axiom has until a project sets another: the
+// default_severity of its specification.
+func DefaultSeverity(axiomID string) (verdict.Severity, error) {
+	doc, err := fs.ReadFile(knowledge.Specs, axiomID+specSuffix)
+	if err != nil {
+		return verdict.Error, fmt.Errorf("unknown axiom %q", axiomID)
+	}
+	severity, err := severityDeclaredIn(string(doc))
+	if err != nil {
+		return severity, fmt.Errorf("specification of %s: %w", axiomID, err)
+	}
+	return severity, nil
+}
+
+// severityDeclaredIn reads the default_severity a specification declares in its frontmatter,
+// leaving out a trailing comment. Without a valid one, it returns the gravest severity and the error.
+func severityDeclaredIn(doc string) (verdict.Severity, error) {
+	_, line, declared := strings.Cut(frontmatterOf(doc), severityKey)
+	if !declared {
+		return verdict.Error, errors.New("no default_severity in the frontmatter")
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	written, _, _ := strings.Cut(line, "#")
+	return verdict.ParseSeverity(strings.TrimSpace(written))
 }
 
 // Explain returns the written specification of an axiom.

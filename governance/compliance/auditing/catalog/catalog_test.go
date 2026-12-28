@@ -66,3 +66,14 @@ func TestCatalog_KnowsWhichAxiomsAreOptIn(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalog_EverySpecDeclaresAValidDefaultSeverity(t *testing.T) {
+	for _, id := range catalog.AvailableAxioms() {
+		if _, err := catalog.DefaultSeverity(id); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	if _, err := catalog.DefaultSeverity("calisthenics/does-not-exist"); err == nil {
+		t.Error("expected an error for an unknown axiom")
+	}
+}

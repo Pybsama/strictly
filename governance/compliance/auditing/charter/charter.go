@@ -22,6 +22,7 @@ import (
 	"github.com/diurnel/strictly/governance/axioms/calisthenics/state"
 	"github.com/diurnel/strictly/governance/axioms/demeter/trust"
 	"github.com/diurnel/strictly/governance/compliance/auditing/catalog"
+	"github.com/diurnel/strictly/governance/compliance/auditing/verdict"
 	"github.com/diurnel/strictly/governance/inspection/anatomy/artifact"
 )
 
@@ -34,6 +35,7 @@ const FileName = ".strictly.yaml"
 type Charter struct {
 	disabled   exemptions
 	enabled    exemptions
+	grades     grades
 	level      string
 	dedicated  roster
 	numbers    limits
@@ -139,6 +141,40 @@ func (r roster) custody(level string) (collections.Custody, error) {
 	return collections.Establish(level, r)
 }
 
+// grades holds the severity a project set for each axiom.
+type grades map[string]verdict.Severity
+
+// of returns the severity set for an axiom, or the default_severity of its specification when
+// the project set none.
+func (g grades) of(axiom string) verdict.Severity {
+	if severity, set := g[axiom]; set {
+		return severity
+	}
+	// A specification without a valid default_severity yields the gravest severity; the tests
+	// of the catalog keep every specification valid.
+	severity, _ := catalog.DefaultSeverity(axiom)
+	return severity
+}
+
+// set records the severity written for an axiom; a word that names no severity is rejected.
+func (g grades) set(axiom string, written *string) error {
+	if written == nil {
+		return nil
+	}
+	severity, err := verdict.ParseSeverity(*written)
+	if err != nil {
+		return err
+	}
+	g[axiom] = severity
+	return nil
+}
+
+// Severity says how much a violation of an axiom weighs in the Verdict, as the project set it
+// or, by default, as the specification of the axiom declares.
+func (c *Charter) Severity(axiom string) verdict.Severity {
+	return c.grades.of(axiom)
+}
+
 // exemptions is the set of axioms a project switched off.
 type exemptions map[string]bool
 
@@ -217,35 +253,37 @@ type document struct {
 	Axioms entries `yaml:"axioms"`
 }
 
-type axiomTerms struct {
-	Enabled *bool `yaml:"enabled"`
+// switches are the terms every axiom accepts: whether it applies, and how much its violations weigh.
+type switches struct {
+	Enabled  *bool   `yaml:"enabled"`
+	Severity *string `yaml:"severity"`
 }
 
 type depthTerms struct {
-	Enabled  *bool `yaml:"enabled"`
-	MaxDepth *int  `yaml:"max_depth"`
+	switches `yaml:",inline"`
+	MaxDepth *int `yaml:"max_depth"`
 }
 
 type fieldTerms struct {
-	Enabled   *bool `yaml:"enabled"`
-	MaxFields *int  `yaml:"max_fields"`
+	switches  `yaml:",inline"`
+	MaxFields *int `yaml:"max_fields"`
 }
 
 type sizeTerms struct {
-	Enabled  *bool `yaml:"enabled"`
-	MaxLines *int  `yaml:"max_lines"`
-	MaxFiles *int  `yaml:"max_files"`
+	switches `yaml:",inline"`
+	MaxLines *int `yaml:"max_lines"`
+	MaxFiles *int `yaml:"max_files"`
 }
 
 type namingTerms struct {
-	Enabled   *bool    `yaml:"enabled"`
+	switches  `yaml:",inline"`
 	MinLength *int     `yaml:"min_length"`
 	Allowed   wordList `yaml:"allowed"`
 	Forbidden wordList `yaml:"forbidden"`
 }
 
 type collectionTerms struct {
-	Enabled   *bool       `yaml:"enabled"`
+	switches  `yaml:",inline"`
 	Level     string      `yaml:"level"`
 	Dedicated dedications `yaml:"dedicated"`
 }
@@ -274,7 +312,7 @@ func Parse(raw []byte) (Charter, error) {
 
 // charter turns the document into a Charter, reporting every invalid axiom entry at once.
 func (d document) charter() (Charter, error) {
-	terms := Charter{disabled: exemptions{}, enabled: exemptions{}, numbers: limits{}, tests: d.Tests}
+	terms := Charter{disabled: exemptions{}, enabled: exemptions{}, grades: grades{}, numbers: limits{}, tests: d.Tests}
 	return terms, d.Axioms.adoptedBy(&terms)
 }
 
@@ -298,11 +336,14 @@ func (c *Charter) adopt(axiom string, node yaml.Node) error {
 	if err != nil {
 		return err
 	}
-	enabled, err := c.adoptTerms(axiom, raw)
+	common, err := c.adoptTerms(axiom, raw)
+	if err == nil {
+		err = c.grades.set(axiom, common.Severity)
+	}
 	if err != nil {
 		return fmt.Errorf("axiom %s: %w", axiom, err)
 	}
-	c.choose(axiom, enabled)
+	c.choose(axiom, common.Enabled)
 	return nil
 }
 
@@ -318,7 +359,7 @@ func (c *Charter) choose(axiom string, enabled *bool) {
 	c.disabled.exempt(axiom)
 }
 
-func (c *Charter) adoptTerms(axiom string, raw []byte) (*bool, error) {
+func (c *Charter) adoptTerms(axiom string, raw []byte) (switches, error) {
 	switch axiom {
 	case collections.Axiom:
 		return c.adoptCollectionTerms(raw)
@@ -331,59 +372,59 @@ func (c *Charter) adoptTerms(axiom string, raw []byte) (*bool, error) {
 	case naming.Axiom:
 		return c.adoptNamingTerms(raw)
 	}
-	var terms axiomTerms
+	var terms switches
 	err := decodeStrictly(raw, &terms)
-	return terms.Enabled, err
+	return terms, err
 }
 
-func (c *Charter) adoptDepthTerms(axiom string, raw []byte) (*bool, error) {
+func (c *Charter) adoptDepthTerms(axiom string, raw []byte) (switches, error) {
 	var terms depthTerms
 	if err := decodeStrictly(raw, &terms); err != nil {
-		return nil, err
+		return switches{}, err
 	}
-	return terms.Enabled, c.numbers.set(axiom, maxDepth, terms.MaxDepth)
+	return terms.switches, c.numbers.set(axiom, maxDepth, terms.MaxDepth)
 }
 
-func (c *Charter) adoptFieldTerms(raw []byte) (*bool, error) {
+func (c *Charter) adoptFieldTerms(raw []byte) (switches, error) {
 	var terms fieldTerms
 	if err := decodeStrictly(raw, &terms); err != nil {
-		return nil, err
+		return switches{}, err
 	}
-	return terms.Enabled, c.numbers.set(state.Axiom, maxFields, terms.MaxFields)
+	return terms.switches, c.numbers.set(state.Axiom, maxFields, terms.MaxFields)
 }
 
-func (c *Charter) adoptSizeTerms(raw []byte) (*bool, error) {
+func (c *Charter) adoptSizeTerms(raw []byte) (switches, error) {
 	var terms sizeTerms
 	if err := decodeStrictly(raw, &terms); err != nil {
-		return nil, err
+		return switches{}, err
 	}
-	return terms.Enabled, errors.Join(
+	return terms.switches, errors.Join(
 		c.numbers.set(size.Axiom, maxLines, terms.MaxLines),
 		c.numbers.set(size.Axiom, maxFiles, terms.MaxFiles),
 	)
 }
 
-func (c *Charter) adoptNamingTerms(raw []byte) (*bool, error) {
+func (c *Charter) adoptNamingTerms(raw []byte) (switches, error) {
 	var terms namingTerms
 	if err := decodeStrictly(raw, &terms); err != nil {
-		return nil, err
+		return switches{}, err
 	}
 	c.vocabulary = vocabulary{allowed: terms.Allowed, forbidden: terms.Forbidden}
-	return terms.Enabled, c.numbers.set(naming.Axiom, minLength, terms.MinLength)
+	return terms.switches, c.numbers.set(naming.Axiom, minLength, terms.MinLength)
 }
 
-func (c *Charter) adoptCollectionTerms(raw []byte) (*bool, error) {
+func (c *Charter) adoptCollectionTerms(raw []byte) (switches, error) {
 	var terms collectionTerms
 	if err := decodeStrictly(raw, &terms); err != nil {
-		return nil, err
+		return switches{}, err
 	}
 	if _, err := collections.Establish(terms.Level, nil); err != nil {
-		return nil, err
+		return switches{}, err
 	}
 	dedicated, err := terms.dedicatedTypes()
 	c.level = terms.Level
 	c.dedicated = dedicated
-	return terms.Enabled, err
+	return terms.switches, err
 }
 
 // identities reads every entry, and reports all the malformed ones together.

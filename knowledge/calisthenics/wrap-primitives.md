@@ -1,7 +1,7 @@
 ---
 id: calisthenics/wrap-primitives
 category: calisthenics
-default_severity: warning
+default_severity: error
 default_enabled: false
 ir_requirements:
   - TypeSpec
@@ -51,6 +51,7 @@ axioms:
 ```
 
 - `enabled` (bool, default: `false`): the axiom is opt-in. It applies when the project sets `enabled: true`, or when the command line names it (`--axioms=calisthenics/wrap-primitives`, `--axioms=calisthenics` or `--axioms=all`).
+- `severity` (`error` | `warning` | `notice`, default: `error`, the `default_severity` of the frontmatter): how much a violation weighs in the verdict. An `error` rejects the audit, a `warning` rejects it only with `--fail-on=warning`, and a `notice` is reported and never rejects.
 
 ## 5. Refactoring Guide (For AI Agents & Developers)
 Declare a type for the concept, move the validation into the function that builds it, and take that type in the signature.

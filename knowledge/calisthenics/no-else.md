@@ -1,7 +1,7 @@
 ---
 id: calisthenics/no-else
 category: calisthenics
-default_severity: warning
+default_severity: error
 ir_requirements:
   - Behavior
   - ControlBlock
@@ -27,6 +27,7 @@ references:
 Configured in `.strictly.yaml` under `axioms`:
 
 - `enabled` (bool, default: `true`)
+- `severity` (`error` | `warning` | `notice`, default: `error`, the `default_severity` of the frontmatter): how much a violation weighs in the verdict. An `error` rejects the audit, a `warning` rejects it only with `--fail-on=warning`, and a `notice` is reported and never rejects.
 
 There is no option to allow `else if`.
 

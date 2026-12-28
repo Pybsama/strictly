@@ -7,7 +7,7 @@
 ### Core Non-Negotiable Constraints
 1. **Zero CGO (`CGO_ENABLED=0`):** Static cross-platform compilation using Go standard library (`go/ast`, `go/parser`) for Go and `wazero` (pure Go WebAssembly) for future multi-language Tree-sitter grammars.
 2. **Low Memory & Millisecond Execution:** Bounded worker pools (`runtime.NumCPU()`), streaming file discovery, and `O(N)` single-pass AST/IR evaluation.
-3. **Token-Optimized Agent Output:** `--format=agent` outputs strictly `<path>:<line>|<axiom-id>|<actionable-guidance>` (~15 tokens per violation).
+3. **Token-Optimized Agent Output:** `--format=agent` outputs strictly `<path>:<line>|<severity>|<axiom-id>|<actionable-guidance>` (~15 tokens per violation).
 4. **Spec-Driven Rule Engineering:** No axiom is implemented without a corresponding academic/technical Markdown spec in `knowledge/` embedded via `//go:embed`.
 5. **Project Code Only:** An audit judges the code of the project and nothing else. External libraries (the standard library, dependencies, vendored trees) belong to another person, company or community: they are never read and never judged. Generated files are written by a program and are not judged either, and what a project is forced to write by their design (a field it must read, a chain of calls a builder demands) is not held against the project.
 
@@ -64,30 +64,47 @@ Rule 5 (one dot per line) is covered by `demeter/train-wreck`.
 ### Configuration and Selection
 
 - `.strictly.yaml` lives at the Git repository root. Outside a Git repository, it is looked up in the target directory, or the target file's directory.
-- Without a configuration file, the built-in defaults apply. Configuration is written per axiom, under `axioms.<id>`: `enabled` for every axiom (default `true`, and `false` for the opt-in axioms), plus `level` (`default` | `restrictive`) and `dedicated` (list of `<import path>.<TypeName>`) for first-class collections, `max_depth` (default `1`) for the train wreck and for one level of indentation, and the parameters of the opt-in axioms listed above.
+- Without a configuration file, the built-in defaults apply. Configuration is written per axiom, under `axioms.<id>`: `enabled` (default `true`, and `false` for the opt-in axioms) and `severity` (see Severities below) for every axiom, plus `level` (`default` | `restrictive`) and `dedicated` (list of `<import path>.<TypeName>`) for first-class collections, `max_depth` (default `1`) for the train wreck and for one level of indentation, and the parameters of the opt-in axioms listed above.
 - `tests` (bool, default `false`), at the top of the file, makes the audit judge `_test.go` files too. They are left out by default. An external test package (`package cart_test`) is a package of its own: it may declare the same names as the package it tests.
-- Decoding is strict: an unknown key, axiom, parameter or level, and a dedicated type that does not exist, are errors. Nothing is silently replaced by a default.
+- Decoding is strict: an unknown key, axiom, parameter, level or severity, and a dedicated type that does not exist, are errors. Nothing is silently replaced by a default.
 - An explicit `--axioms` selection adds to the configured one and never takes an axiom away: it switches on an opt-in axiom and brings back one the configuration disables. A category (`calisthenics`) names every axiom under it, and `--axioms=all` names every axiom, the opt-in ones included. A selection that names no axiom is an error.
 - `--only=id1,id2` enforces the axioms it names and no other, whatever the configuration says, opt-in axioms included. It takes ids and categories, and cannot be combined with `--axioms`.
+
+### Severities
+
+Every violation carries the severity of its axiom: `error`, `warning` or `notice`. The default is the `default_severity` in the frontmatter of the axiom's specification, read by `catalog`; it is `error` for every axiom today. A project sets another under the axiom in `.strictly.yaml` (`severity: warning`). A spec whose `default_severity` is not one of the three fails the tests of the catalog.
+
+| Severity | Reported | Rejects (exit `1`) |
+|---|---|---|
+| `error` | yes | yes |
+| `warning` | yes | only with `--fail-on=warning` |
+| `notice` | yes | never |
+
+- `--fail-on` takes `error` (the default) and `warning`. Any other value is a usage error and exits `2`.
+- `--fail-on-warning` is the same as `--fail-on=warning`, written as a plain flag. It can be combined with `--fail-on=warning`; with `--fail-on=error` it is a usage error that names both flags and exits `2`. `--fail-on-warning=false` counts as not given.
+- A violation that does not reject is still reported, in both formats, and counted in the summary line.
+- The human format writes each violation as `[<severity>] [<axiom-id>] <path>:<line>:<column> — <guidance>`; the agent format as `<path>:<line>|<severity>|<axiom-id>|<guidance>`.
+- The summary line keeps `APPROVED: N artifacts inspected in T with 0 violations.` when nothing was found. Otherwise it counts each severity: `APPROVED: N artifacts inspected in T with 0 error(s), 2 warning(s), 5 notice(s).`, `REJECTED: 3 error(s), 1 warning(s), 0 notice(s) across N artifact(s) in T.`, and `INCOMPLETE: ...` in the same form.
+- The severity applies the same way to what `--diff`, `--diff=new`, `--since`, `--only` and `--axioms` report.
 
 ### Incomplete Audits
 
 A file that cannot be read or parsed does not stop the audit. It becomes an Omission of the Verdict, with the file and the cause, and the remaining files are inspected. The same holds for a file read only to resolve types.
 
-- An audit with omissions never reports `APPROVED`. With no violation it prints `INCOMPLETE` and exits `2`; with violations it prints `REJECTED`, exits `1`, and still lists the omissions.
+- An audit with omissions never reports `APPROVED`. With no violation that rejects it prints `INCOMPLETE` and exits `2`; with one it prints `REJECTED`, exits `1`, and still lists the omissions.
 - The count of inspected files excludes the omitted ones.
 - A generated file, one that carries the line `// Code generated ... DO NOT EDIT.` before its package clause, is not judged and is not counted: nobody in the project wrote it. The types it declares are still read to resolve the code that uses them.
 - A target with nothing to inspect (a path that holds no Go file, or only files the audit leaves out) is an error and exits `2`: an audit that judged nothing is never an approval.
-- The human format writes omissions to stderr. The agent format writes them to stdout as `<path>:1|audit/incomplete|not inspected: <cause>`.
+- The human format writes omissions to stderr. The agent format writes them to stdout as `<path>:1|error|audit/incomplete|not inspected: <cause>`: `error` because an incomplete audit is never an approval.
 - Like the Go tool, the audit does not walk `vendor`, `node_modules`, `bin`, `testdata`, nor directories whose name starts with a dot or an underscore. The directory given as the target is always walked.
 
 ### Exit Codes
 
 | Code | Meaning |
 |---|---|
-| `0` | Approved: everything was inspected and no violation was found |
-| `1` | Rejected: at least one violation was found |
-| `2` | Bad usage, an audit that could not run (a target with nothing to inspect included), or an incomplete audit with no violation |
+| `0` | Approved: everything was inspected and no violation reaches the `--fail-on` threshold (`error` by default) |
+| `1` | Rejected: at least one violation reaches the threshold |
+| `2` | Bad usage, an audit that could not run (a target with nothing to inspect included), or an incomplete audit with no violation that reaches the threshold |
 
 Flags of `check` may come before or after the path.
 
@@ -116,7 +133,7 @@ Done:
 - The inspection model carries types, fields, imports, call chains, control blocks, collection handlings and function results; the `Project` resolves types across files and packages.
 - Axioms enabled by default: `demeter/train-wreck`, `calisthenics/one-level-indentation`, `calisthenics/no-else`, `calisthenics/first-class-collections`. Opt-in axioms: `calisthenics/wrap-primitives`, `calisthenics/no-abbreviations`, `calisthenics/small-entities`, `calisthenics/max-instance-variables`, `calisthenics/no-getters-setters`.
 - The knowledge base is embedded and served by `catalog`; a test enforces 1:1 parity between specifications and implemented axioms.
-- `.strictly.yaml`, incomplete audits and the exit codes above.
+- `.strictly.yaml`, severities per axiom with `--fail-on`, incomplete audits and the exit codes above.
 - Strictly passes its own audit (`make dogfood`) and golangci-lint (`make lint`: complexity budget, dependency direction between packages, correctness, idiom and doc comments); a `pre-commit` hook runs both. The `check` workflow in `.github/workflows` runs `make check` on every push to `main` and on every pull request.
 
 All nine rules of Object Calisthenics are covered. Of the opt-in axioms, Strictly holds its own code only to `calisthenics/no-getters-setters` and `calisthenics/no-abbreviations`, which its `.strictly.yaml` enables.

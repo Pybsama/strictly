@@ -10,7 +10,7 @@
   - Opt-in, off until enabled: `calisthenics/wrap-primitives` (`primitives`), `calisthenics/no-abbreviations` (`naming`), `calisthenics/small-entities` (`size`), `calisthenics/max-instance-variables` (`state`), `calisthenics/no-getters-setters` (`encapsulation`), each under `governance/axioms/calisthenics/`.
   - `calisthenics/first-class-collections` — `governance/axioms/calisthenics/collections`, with a default and a restrictive level.
 - **Audit:** `governance/compliance/auditing` holds `audit` (the process), `charter` (`.strictly.yaml`), `catalog` (the embedded specifications) and `verdict`. Types are resolved across files and packages through `artifact.Project`. A file that cannot be inspected is an Omission, and an audit with omissions is not an approval.
-- **CLI:** `check [path] [--axioms=... | --only=...] [--format=human|agent] [--diff[=files|new]] [--since=<commit>]`, `explain <axiom-id>` and `axioms`. Exit codes: `0` approved, `1` rejected, `2` error or incomplete.
+- **CLI:** `check [path] [--axioms=... | --only=...] [--format=human|agent] [--diff[=files|new]] [--since=<commit>] [--fail-on=error|warning | --fail-on-warning]`, `explain <axiom-id>` and `axioms`. Exit codes: `0` approved, `1` rejected, `2` error or incomplete.
 - **Object Calisthenics:** all nine rules are covered; rules 3, 6, 7, 8 and 9 are opt-in, and rule 5 is the train wreck.
 
 ---
@@ -24,7 +24,8 @@
 - `Handling`: Mutation, iteration or aggregation applied to a collection field.
 - `Project`: The code an audit may consult to resolve types, ending where external libraries begin.
 - `Boundary` / `Ceiling` / `Policy` / `Custody`: Aggregate roots defining design thresholds.
-- `Verdict`: Final judgment: approved, rejected with `Violations`, or incomplete with `Omissions`.
+- `Verdict`: Final judgment: approved, rejected with `Violations` whose `Severity` reaches the threshold, or incomplete with `Omissions`.
+- `Severity`: How much a `Violation` weighs: `error`, `warning` or `notice`.
 - `Charter`: The terms a project sets for its audits in `.strictly.yaml`.
 - `Dialect`: Language-specific translator (`dialects/golang`, future `dialects/typescript`, `dialects/python`).
 
@@ -55,6 +56,7 @@ Other agents can pick up any of the following isolated workstreams without merge
 ### Workstream D: Thresholds & Git Diff Filtering (`.strictly.yaml` + `--diff`)
 - **Done:** discovery and strict decoding of `.strictly.yaml`, `enabled` per axiom, the level and dedicated types of first-class collections, `max_depth` for chains and for nesting, `tests` to judge test files, and `strictly check --diff` to audit only the files that changed since the last commit.
 - `--diff=new` reports only the violations a change brought, by also auditing the commit the change is counted from; `--since` names that commit, and `--only` enforces the named axioms alone.
+- **Done:** a severity per axiom (`error`, `warning` or `notice`): `severity` under any axiom in `.strictly.yaml`, defaulting to the `default_severity` of its specification (`error` for every axiom today). An error rejects, a warning rejects only with `--fail-on=warning`, a notice never does; both output formats carry the severity of each violation.
 - **Left (not implemented):** `--diff=new` matches a violation by its path, so a file renamed or moved since the base commit brings all its violations as new, old ones included. The same happens to every file under a renamed directory. Git already knows the renames (`git diff --find-renames --name-status <base>`): mapping each old path to its new one before the comparison would remove the limit. A file renamed and heavily edited in the same change may fall below Git's similarity threshold and still count as new.
 
 ### Workstream E: Remaining Object Calisthenics Rules

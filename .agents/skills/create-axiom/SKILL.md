@@ -14,7 +14,7 @@ Never write Go code before creating the specification document.
 1. Read `knowledge/_template.md` and `knowledge/demeter/train-wreck.md` to match tone and rigor.
 2. Research the canonical literature (papers, books, formal definitions) for the requested principle.
 3. Create `knowledge/<category>/<axiom-slug>.md` including:
-   - YAML frontmatter (`id`, `category`, `default_severity`, `ir_requirements`, `references`), plus `default_enabled: false` when the axiom is opt-in: off until a project enables it.
+   - YAML frontmatter (`id`, `category`, `default_severity` (`error` | `warning` | `notice`), `ir_requirements`, `references`), plus `default_enabled: false` when the axiom is opt-in: off until a project enables it.
    - A relatable real-world **Mental Model / Analogy** (like the Cashier & Wallet for Demeter).
    - An $O(N)$ deterministic algorithm operating strictly on `governance/inspection/anatomy/artifact`.
    - Known edge cases and false positives to avoid.
