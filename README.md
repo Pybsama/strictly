@@ -117,7 +117,7 @@ axioms:
     max_fields: 2
   calisthenics/small-entities:
     enabled: true
-    max_lines: 50
+    max_lines: 100            # lines of code; 50 is the Calisthenics training setup
     max_files: 10
   calisthenics/no-abbreviations:
     enabled: true
@@ -161,7 +161,7 @@ More detail:
 
 - `BOOTSTRAP.md`: architecture and the agreed behavior of the audit.
 - `GLOSSARY.md`: the vocabulary of the project.
-- `HANDOFF.md`: what is done and what is left.
+- [GitHub issues](https://github.com/diurnel/strictly/issues): the work left and the decisions still open.
 - `AGENTS.md`: the rules for whoever changes the code, human or agent.
 - `knowledge/`: the specification of each axiom.
 
