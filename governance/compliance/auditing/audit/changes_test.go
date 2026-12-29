@@ -176,3 +176,55 @@ func TestConduct_JudgesOnlyWhatChangedSinceTheLastCommit(t *testing.T) {
 		}
 	})
 }
+
+func TestConduct_FollowsRenamesWhenJudgingNewViolations(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	root := project(t, map[string]string{
+		"go.mod":           goMod,
+		"cart/cart.go":     cartSource,
+		"cart/labels.go":   "package cart\n\nfunc label(n int) string {\n\tif n > 0 {\n\t\treturn \"paid\"\n\t} else {\n\t\treturn \"free\"\n\t}\n}\n",
+		"orders/README.md": "orders",
+	})
+	git(t, root, "init", "-q")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "start")
+	git(t, root, "config", "diff.renames", "false")
+
+	judge := func(target string) []verdict.Violation {
+		t.Helper()
+		judgment, err := audit.Conduct(audit.Scope{
+			TargetPath: filepath.Join(root, target),
+			Diff:       audit.Diff{NewOnly: true, Since: "HEAD~1"},
+		})
+		if err != nil {
+			t.Fatalf("unexpected audit error: %v", err)
+		}
+		return judgment.Violations()
+	}
+	git(t, root, "mv", "cart/cart.go", "cart/basket.go")
+	git(t, root, "commit", "-qm", "rename the file")
+	if got := judge(""); len(got) != 0 {
+		t.Errorf("file renamed: got %v, want nothing new", got)
+	}
+
+	git(t, root, "mv", "cart", "shop")
+	git(t, root, "commit", "-qm", "rename the directory")
+	for _, target := range []string{"", "shop"} {
+		if got := judge(target); len(got) != 0 {
+			t.Errorf("directory renamed, target %q: got %v, want nothing new", target, got)
+		}
+	}
+
+	git(t, root, "mv", "shop/basket.go", "orders/shopping cart.go")
+	git(t, root, "commit", "-qm", "move the file")
+	if got := judge(""); len(got) != 0 {
+		t.Errorf("file moved: got %v, want nothing new", got)
+	}
+
+	write(t, root, "orders/shopping cart.go", cartSource+"\nfunc (c *Cart) Clear() { clear(c.Items) }\n")
+	if got := judge(""); len(got) != 1 || !strings.Contains(got[0].Guidance, "Clear") {
+		t.Errorf("file moved and edited: got %v, want only the new violation in Clear", got)
+	}
+}

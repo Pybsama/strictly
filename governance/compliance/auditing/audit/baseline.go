@@ -96,13 +96,60 @@ func (c changes) auditedAt(base, root string, scope Scope, terms *charter.Charte
 	if err != nil {
 		return nil, err
 	}
-	scope.TargetPath = audited.target
+	moved, err := c.renames(base, root)
+	if err != nil {
+		return nil, err
+	}
+	scope.TargetPath = moved.baselineTarget(root, audited.target)
 	// A target that could not be audited then yields the empty Verdict: nothing was known before.
 	was, _ := scope.judge(terms)
 	for found := range was.AllViolations() {
+		found.At.Path = moved.current(found.At.Path)
 		before.count(audited.dir, found)
 	}
 	return before, nil
+}
+
+// renames maps the old path of each file Git recognized as moved to its current path.
+// Both paths are rooted in the restored tree.
+type renames map[string]string
+
+// renames reads NUL-separated triples of status, old name and new name. Use repository
+// paths even when Git runs in a subdirectory, so moves into that directory are visible.
+func (c changes) renames(base, root string) (renames, error) {
+	fields, err := c.git("diff", "--find-renames", "--name-status", "--diff-filter=R", "--no-relative", "-z", base, "--")
+	if err != nil {
+		return nil, err
+	}
+	moved := renames{}
+	for len(fields) >= 3 {
+		old := filepath.Join(root, filepath.FromSlash(fields[1]))
+		moved[old] = filepath.Join(root, filepath.FromSlash(fields[2]))
+		fields = fields[3:]
+	}
+	return moved, nil
+}
+
+func (r renames) current(path string) string {
+	if name, ok := r[path]; ok {
+		return name
+	}
+	return path
+}
+
+// baselineTarget includes the sources of files moved in from outside the target.
+// Only paths in today's audit can contribute to the comparison.
+func (r renames) baselineTarget(root, target string) string {
+	prefix := target + string(filepath.Separator)
+	fromOutside := false
+	for old, name := range r {
+		inside := name == target || strings.HasPrefix(name, prefix)
+		fromOutside = fromOutside || (inside && !strings.HasPrefix(old, prefix))
+	}
+	if fromOutside {
+		return root
+	}
+	return target
 }
 
 // restored is where the target lies in the copy of an earlier commit.
